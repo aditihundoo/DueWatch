@@ -1,0 +1,14 @@
+name = "duewatch-scheduler"
+main = "src/index.ts"
+compatibility_date = "2025-01-01"
+
+[triggers]
+# Hourly at :05 UTC (1 of 5 free Cloudflare Cron Triggers).
+# Lets Render spin down between ticks and keeps Neon compute well under 100 CU-hrs/mo.
+crons = ["5 * * * *"]
+
+[vars]
+# Override in Cloudflare dashboard or wrangler.toml before deploying:
+API_ORIGIN = "https://duewatch-api.onrender.com"
+
+# Store SCHEDULER_SECRET with: wrangler secret put SCHEDULER_SECRET

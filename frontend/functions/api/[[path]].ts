@@ -1,0 +1,99 @@
+export interface ProxyEnv {
+  API_ORIGIN?: string;
+}
+
+export interface PagesFunctionContext {
+  request: Request;
+  env: ProxyEnv;
+}
+
+const UPSTREAM_TIMEOUT_MS = 70_000;
+
+function jsonError(status: number, code: string, message: string): Response {
+  return new Response(JSON.stringify({ code, message, details: null }), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8" },
+  });
+}
+
+export function stripCookieDomain(cookieHeader: string): string {
+  return cookieHeader.replace(/;\s*Domain=[^;]+/gi, "");
+}
+
+function getSetCookieValues(headers: Headers): string[] {
+  const maybeGetSetCookie = (headers as Headers & { getSetCookie?: () => string[] }).getSetCookie;
+  if (typeof maybeGetSetCookie === "function") {
+    return maybeGetSetCookie.call(headers);
+  }
+  const single = headers.get("set-cookie");
+  return single ? [single] : [];
+}
+
+export async function onRequest(context: PagesFunctionContext): Promise<Response> {
+  const { request, env } = context;
+  const rawOrigin = env.API_ORIGIN?.trim();
+
+  if (!rawOrigin) {
+    return jsonError(503, "proxy_not_configured", "API_ORIGIN is not configured.");
+  }
+
+  let upstreamBase: URL;
+  try {
+    upstreamBase = new URL(rawOrigin);
+  } catch {
+    return jsonError(503, "proxy_misconfigured", "API_ORIGIN is invalid.");
+  }
+
+  const incomingUrl = new URL(request.url);
+  const targetUrl = new URL(`${incomingUrl.pathname}${incomingUrl.search}`, upstreamBase);
+
+  const forwardHeaders = new Headers(request.headers);
+  forwardHeaders.set("host", upstreamBase.host);
+  forwardHeaders.set("x-forwarded-host", incomingUrl.host);
+  forwardHeaders.set("x-forwarded-proto", incomingUrl.protocol.replace(":", ""));
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
+
+  const hasBody = request.method !== "GET" && request.method !== "HEAD";
+
+  try {
+    const upstreamResponse = await fetch(targetUrl.toString(), {
+      method: request.method,
+      headers: forwardHeaders,
+      body: hasBody ? request.body : undefined,
+      redirect: "manual",
+      signal: controller.signal,
+    });
+
+    const responseHeaders = new Headers(upstreamResponse.headers);
+    const setCookies = getSetCookieValues(upstreamResponse.headers);
+    if (setCookies.length > 0) {
+      responseHeaders.delete("set-cookie");
+      for (const cookie of setCookies) {
+        responseHeaders.append("set-cookie", stripCookieDomain(cookie));
+      }
+    }
+
+    return new Response(upstreamResponse.body, {
+      status: upstreamResponse.status,
+      statusText: upstreamResponse.statusText,
+      headers: responseHeaders,
+    });
+  } catch (error) {
+    if (error instanceof Error && error.name === "AbortError") {
+      return jsonError(
+        504,
+        "upstream_timeout",
+        "The backend took too long to respond. It may still be waking up.",
+      );
+    }
+    return jsonError(
+      502,
+      "upstream_unavailable",
+      "The backend is temporarily unavailable. Please retry shortly.",
+    );
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}

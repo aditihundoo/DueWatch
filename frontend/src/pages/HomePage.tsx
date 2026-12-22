@@ -1,0 +1,39 @@
+import { DEFAULT_APP_NAME } from "../lib/config";
+import { HealthStatusCard } from "../features/health/HealthStatusCard";
+
+export function HomePage() {
+  return (
+    <div className="space-y-6">
+      <div className="space-y-2">
+        <h1 className="text-2xl font-semibold tracking-tight text-stone-900 sm:text-3xl dark:text-stone-50">
+          {DEFAULT_APP_NAME}
+        </h1>
+        <p className="max-w-2xl text-sm leading-relaxed text-stone-600 sm:text-base dark:text-stone-300">
+          Track Master&apos;s programmes, scholarships, internships, and job deadlines in one calm
+          workspace. Pages are checked on schedule and meaningful changes wait for your confirmation
+          before updating anything.
+        </p>
+      </div>
+
+      <HealthStatusCard />
+
+      <section
+        aria-labelledby="phase-heading"
+        className="rounded-lg border border-stone-200 bg-stone-100/70 p-5 dark:border-stone-800 dark:bg-stone-900/50"
+      >
+        <h2
+          id="phase-heading"
+          className="text-sm font-semibold uppercase tracking-wide text-stone-600 dark:text-stone-400"
+        >
+          Phase 0 — Foundations
+        </h2>
+        <p className="mt-2 text-sm text-stone-700 dark:text-stone-300">
+          This deployment verifies the Cloudflare Pages frontend, the same-origin{" "}
+          <code className="font-mono text-xs">/api/*</code> proxy, the database-free liveness check,
+          and the authenticated scheduler trigger. Sign-in and opportunity tracking start in Phase
+          1.
+        </p>
+      </section>
+    </div>
+  );
+}
