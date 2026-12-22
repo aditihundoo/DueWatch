@@ -35,6 +35,7 @@ jobs:
           --health-retries 10
     env:
       TEST_DATABASE_URL: postgresql+psycopg://duewatch:duewatch_ci_password@localhost:5432/duewatch_test
+      REQUIRE_POSTGRES: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
@@ -51,8 +52,10 @@ jobs:
         run: ruff format --check .
       - name: Type check (mypy)
         run: mypy app
-      - name: Tests (pytest)
-        run: pytest --cov=app --cov-report=term-missing
+      - name: Unit tests (pytest)
+        run: pytest -m "not integration" --cov=app --cov-report=term-missing
+      - name: Integration tests (pytest + Postgres)
+        run: pytest -m integration -v
       - name: Dependency audit (pip-audit)
         run: pip-audit
 

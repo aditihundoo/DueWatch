@@ -16,7 +16,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-    "pytest>=8.3,<9.0",
+    "pytest>=9.0.3,<10.0",
     "pytest-cov>=6.0,<7.0",
     "ruff>=0.8,<1.0",
     "mypy>=1.13,<2.0",
@@ -25,7 +25,7 @@ dev = [
 
 [project.optional-dependencies]
 dev = [
-    "pytest>=8.3,<9.0",
+    "pytest>=9.0.3,<10.0",
     "pytest-cov>=6.0,<7.0",
     "ruff>=0.8,<1.0",
     "mypy>=1.13,<2.0",

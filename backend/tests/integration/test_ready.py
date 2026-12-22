@@ -14,6 +14,11 @@ from app.main import create_app
 def test_ready_endpoint_connects_to_postgres(monkeypatch: pytest.MonkeyPatch) -> None:
     db_url = os.getenv("TEST_DATABASE_URL") or os.getenv("DATABASE_URL")
     if not db_url:
+        if os.getenv("REQUIRE_POSTGRES") == "1":
+            pytest.fail(
+                "REQUIRE_POSTGRES=1 is set, but neither TEST_DATABASE_URL "
+                "nor DATABASE_URL is configured."
+            )
         pytest.skip("TEST_DATABASE_URL / DATABASE_URL not set; run with Postgres in Docker/CI.")
 
     monkeypatch.setenv("DATABASE_URL", db_url)
