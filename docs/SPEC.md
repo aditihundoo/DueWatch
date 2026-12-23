@@ -92,7 +92,7 @@ Business logic lives in `domain` and `services`, with no framework imports in `d
 
 **Opportunities:** add by URL or manually; edit; archive; tags; status (`interested`, `preparing`, `submitted`, `result_awaited`, `accepted`, `rejected`, `closed`); notes; document checklist.
 
-**Deadlines:** several per opportunity (opens, early, final, documents, result). Each has a date, optional time, source time zone, source snippet and state `suggested` or `confirmed`.
+**Deadlines:** several per opportunity (opens, early, final, documents, result). Each has a date, optional time, source time zone, source snippet and state `suggested` or `confirmed`. For date-only deadlines, show the source date and, prominently, the effective cutoff converted to the user's time zone (for example, "Submit before 27 Dec, 19:00 your time"); urgency grouping uses that effective cutoff.
 
 **Dashboard:** next deadlines first, urgency groups (overdue, 7 days, 30 days, later), unreviewed changes, pages that failed to check, search and filter, last successful scheduler run.
 
