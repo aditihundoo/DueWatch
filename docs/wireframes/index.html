@@ -1,0 +1,972 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DueWatch — Phase 1 Wireframes (Fictional Sample Data)</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #1c1917;
+      --muted: #57534e;
+      --faint: #78716c;
+      --line: #d6d3d1;
+      --line-strong: #a8a29e;
+      --paper: #f5f5f4;
+      --panel: #ffffff;
+      --soft: #fafaf9;
+      --accent: #0f766e;
+      --accent-soft: #ccfbf1;
+      --warn: #92400e;
+      --warn-soft: #fef3c7;
+      --danger: #991b1b;
+      --danger-soft: #fee2e2;
+      --phase: #1e293b;
+      --phase-soft: #e2e8f0;
+      --radius: 10px;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--paper);
+      color: var(--ink);
+      font: 14px/1.45 var(--sans);
+    }
+    a { color: var(--accent); }
+    button, input, select, textarea { font: inherit; }
+    button { cursor: default; }
+    :focus-visible { outline: 3px solid #0f766e; outline-offset: 2px; }
+
+    .doc { max-width: 1280px; margin: 0 auto; padding: 28px 20px 64px; }
+    .doc-head { margin-bottom: 28px; }
+    .eyebrow { margin: 0 0 6px; font: 700 11px/1.2 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+    h1 { margin: 0 0 8px; font-size: clamp(24px, 3vw, 34px); line-height: 1.15; letter-spacing: -.02em; }
+    h2 { margin: 0; font-size: 21px; line-height: 1.2; letter-spacing: -.01em; }
+    h3 { margin: 0 0 6px; font-size: 14px; line-height: 1.25; }
+    p { margin: 0 0 8px; }
+    .lede { max-width: 860px; color: var(--muted); }
+    .sample-warning {
+      margin: 14px 0;
+      padding: 10px 12px;
+      border: 2px solid var(--ink);
+      background: var(--warn-soft);
+      color: var(--ink);
+      font: 700 12px/1.4 var(--mono);
+    }
+    .toc { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+    .toc a {
+      padding: 6px 10px;
+      border: 1px solid var(--line-strong);
+      border-radius: 999px;
+      background: var(--panel);
+      color: var(--ink);
+      font-size: 12px;
+      font-weight: 650;
+      text-decoration: none;
+    }
+
+    .legend-strip { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+    .legend-item { display: inline-flex; gap: 7px; align-items: center; font-size: 12px; color: var(--muted); }
+
+    .screen { margin-top: 40px; scroll-margin-top: 16px; }
+    .screen-head { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-bottom: 6px; }
+    .screen-sub { color: var(--muted); margin-bottom: 14px; max-width: 920px; }
+    .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; }
+    .panel > h2, .panel > h3 { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .stack { display: grid; gap: 12px; align-content: start; }
+    .pair { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 18px; align-items: start; }
+    .frame-wrap { min-width: 0; }
+    .frame-label { margin-bottom: 5px; font: 700 10px/1.2 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--faint); }
+    .frame { background: var(--soft); border: 1px solid var(--line-strong); border-radius: 12px; overflow: hidden; }
+    .frame.mobile { width: 100%; max-width: 340px; border-radius: 22px; border: 2px solid var(--line-strong); }
+    .frame.mobile .deadline-row { grid-template-columns: minmax(0, 1fr); }
+    .frame.mobile .deadline-row > * { min-width: 0; }
+    .frame.mobile .row-badges { justify-content: flex-start; }
+    .frame.mobile .date-primary, .frame.mobile .date-meta { overflow-wrap: anywhere; }
+    .frame.mobile .badge { white-space: normal; }
+    .frame.mobile .compare-card .badge { margin-top: 4px; }
+    .frame-body { padding: 10px; display: grid; gap: 10px; }
+    .frame.mobile .frame-body { padding: 8px; gap: 8px; }
+    .anno {
+      margin-top: 12px;
+      padding: 10px 12px;
+      border: 1px dashed var(--line-strong);
+      border-radius: 8px;
+      background: var(--panel);
+      color: var(--muted);
+      font: 12px/1.5 var(--mono);
+    }
+    .anno strong { color: var(--ink); }
+
+    .appbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; }
+    .brand { font-weight: 800; letter-spacing: -.01em; white-space: nowrap; }
+    .brand small { font: 600 10px/1 var(--mono); color: var(--faint); margin-left: 4px; }
+    .spacer { flex: 1; }
+    .search { flex: 1 1 180px; min-width: 120px; padding: 6px 9px; border: 1px solid var(--line); border-radius: 7px; color: var(--faint); background: var(--soft); font-size: 12px; }
+    .user { color: var(--muted); font-size: 11px; }
+    .btn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; padding: 6px 9px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--panel); color: var(--ink); font-size: 12px; font-weight: 650; line-height: 1.2; white-space: nowrap; }
+    .btn-primary { background: var(--ink); color: #fff; border-color: var(--ink); }
+    .btn-quiet { background: transparent; }
+    .btn[disabled] { opacity: .52; background: var(--paper); color: var(--faint); border-style: dashed; }
+    .btn-full { width: 100%; }
+    .btn:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+    .badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; border: 1px solid var(--line-strong); border-radius: 999px; font: 700 10px/1.3 var(--mono); letter-spacing: .03em; text-transform: uppercase; white-space: nowrap; vertical-align: middle; }
+    .badge-confirmed { border: 2px solid var(--ink); background: var(--ink); color: #fff; }
+    .badge-suggested { border: 1px dashed var(--ink); background: var(--panel); color: var(--ink); }
+    .badge-input { border: 2px solid var(--warn); background: repeating-linear-gradient(135deg, #fff, #fff 5px, var(--warn-soft) 5px, var(--warn-soft) 10px); color: var(--ink); white-space: normal; }
+    .badge-dateonly, .badge-manual { border-style: dotted; background: var(--soft); color: var(--muted); text-transform: none; letter-spacing: 0; }
+    .phase { display: inline-flex; align-items: center; padding: 2px 6px; border: 1px solid var(--phase); border-radius: 4px; background: var(--phase-soft); color: var(--phase); font: 700 9px/1.35 var(--mono); letter-spacing: .04em; text-transform: uppercase; white-space: nowrap; }
+    .phase-block { margin: 0 0 8px; }
+
+    .statusbar, .banner { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); font-size: 11px; color: var(--muted); }
+    .statusbar strong { color: var(--ink); }
+    .state-chip { display: inline-flex; align-items: center; padding: 2px 6px; border: 1px dashed var(--line-strong); border-radius: 999px; font: 11px/1.3 var(--mono); color: var(--muted); background: var(--soft); }
+    .banner-wake { border-left: 4px solid var(--accent); background: var(--panel); }
+
+    .filters { display: flex; flex-wrap: wrap; gap: 6px; }
+    .chip { padding: 4px 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); font-size: 11px; color: var(--muted); }
+    .chip-active { border-color: var(--ink); color: var(--ink); font-weight: 650; }
+
+    .dash-grid { display: grid; grid-template-columns: minmax(0, 1fr) 220px; gap: 10px; }
+    .group { background: var(--panel); border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
+    .group-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px; background: var(--paper); border-bottom: 1px solid var(--line); font-weight: 750; font-size: 12px; }
+    .group-head .count { color: var(--muted); font: 700 11px/1 var(--mono); }
+    .group-overdue .group-head { border-left: 4px solid var(--danger); }
+    .group-week .group-head { border-left: 4px solid var(--warn); }
+    .group-month .group-head { border-left: 4px solid var(--accent); }
+    .group-later .group-head { border-left: 4px solid var(--line-strong); }
+    .deadline-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding: 9px 10px; border-top: 1px solid var(--line); align-items: start; }
+    .deadline-row:first-of-type { border-top: 0; }
+    .row-title { font-weight: 700; font-size: 12px; }
+    .row-kind { color: var(--muted); font-size: 11px; }
+    .row-badges { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
+    .date-primary { display: block; font-weight: 700; font-size: 12px; }
+    .date-meta { display: block; color: var(--muted); font-size: 10px; margin-top: 2px; }
+    .date-zone { color: var(--accent); text-decoration: underline dotted; text-underline-offset: 2px; }
+    .cutoff { display: block; margin-top: 4px; padding: 4px 7px; border-left: 3px solid var(--ink); background: var(--warn-soft); font-weight: 750; font-size: 11px; overflow-wrap: anywhere; }
+    .cutoff-label { display: block; font: 700 9px/1.3 var(--mono); letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+    .helper { color: var(--muted); font-size: 10px; margin: 3px 0 0; }
+    .muted { color: var(--muted); }
+    .fictional { font: 600 10px/1.3 var(--mono); color: var(--faint); }
+
+    .side-card { background: var(--panel); border: 1px solid var(--line); border-radius: 9px; padding: 10px; }
+    .side-card p { font-size: 11px; color: var(--muted); }
+    .side-card .count { display: inline-flex; align-items: center; justify-content: center; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 999px; background: var(--warn-soft); border: 1px solid var(--warn); font: 700 10px/1 var(--mono); }
+    .side-card a { font-size: 11px; font-weight: 700; }
+    .diff-old { text-decoration: line-through; color: var(--muted); }
+    .diff-new { font-weight: 750; }
+
+    .side { display: grid; gap: 10px; align-content: start; }
+    .panel-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+    .panel-head h3 { margin: 0; }
+    .stepper { display: flex; flex-wrap: wrap; gap: 6px; }
+    .step { padding: 4px 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); font-size: 11px; color: var(--muted); }
+    .step-active { border: 2px solid var(--ink); color: var(--ink); font-weight: 750; }
+    .source-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .source-card { padding: 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--soft); }
+    .source-card.selected { border: 2px solid var(--ink); background: var(--panel); }
+    .source-card h3 { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+    .source-card p { font-size: 11px; color: var(--muted); }
+    .field { display: grid; gap: 3px; font-size: 11px; color: var(--muted); }
+    .field strong { color: var(--ink); font-size: 11px; }
+    .input { width: 100%; min-height: 28px; padding: 4px 7px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--panel); color: var(--ink); font-size: 11px; }
+    select.input { appearance: auto; }
+    .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .form-grid .span-2 { grid-column: 1 / -1; }
+    .deadline-edit { border: 1px solid var(--line); border-radius: 8px; padding: 9px; background: var(--soft); display: grid; gap: 8px; }
+    .edit-row { display: grid; grid-template-columns: 1fr .8fr .65fr 1.2fr auto; gap: 6px; align-items: end; }
+    .edit-row .field { min-width: 0; }
+    .inline-check { display: inline-flex; gap: 4px; align-items: center; font-size: 10px; color: var(--muted); }
+    .inline-check input { margin: 0; }
+    .check-list { display: grid; gap: 5px; }
+    .check-row { display: flex; align-items: center; gap: 6px; padding: 5px 7px; border: 1px solid var(--line); border-radius: 6px; background: var(--soft); font-size: 11px; }
+    .check-row .spacer { flex: 1; }
+    .form-footer { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: flex-end; margin-top: 8px; }
+
+    .needs-card { margin-top: 9px; padding: 9px; border: 2px solid var(--warn); border-radius: 8px; background: var(--panel); }
+    .needs-card header { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; justify-content: space-between; margin-bottom: 5px; }
+    .needs-card .date-line { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; margin: 0 0 5px; font-size: 13px; }
+    .evidence { margin: 6px 0; padding: 6px 8px; border-left: 3px solid var(--line-strong); background: var(--soft); font-size: 11px; color: var(--ink); }
+    .needs-card .field { margin-bottom: 5px; }
+    .needs-card .btn { margin-top: 3px; }
+
+    .detail-grid { display: grid; grid-template-columns: minmax(0, 1fr) 235px; gap: 10px; }
+    .section-title { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; font-weight: 750; font-size: 13px; }
+    .detail-list { display: grid; gap: 7px; }
+    .detail-item { padding: 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--soft); }
+    .detail-item-head { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; justify-content: space-between; margin-bottom: 3px; }
+    .detail-item-head strong { font-size: 12px; }
+    .detail-item .date-meta { font-size: 10px; }
+    .detail-item .row-badges { justify-content: flex-start; margin-top: 4px; }
+    .summary-line { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .summary-line strong { font-size: 15px; }
+    .review-grid { display: grid; grid-template-columns: 215px minmax(0, 1fr); gap: 10px; }
+    .queue { display: grid; gap: 6px; }
+    .queue-item { padding: 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); }
+    .queue-item.selected { border: 2px solid var(--ink); background: var(--soft); }
+    .queue-item p { margin: 2px 0 0; font-size: 10px; color: var(--muted); }
+    .compare { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .compare-card { padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--soft); }
+    .compare-card h4 { margin: 0 0 5px; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+    .compare-card .big-date { display: block; font-size: 15px; font-weight: 800; }
+    .more-details { margin-top: 9px; padding: 8px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--soft); }
+    .more-details > summary { font-weight: 750; font-size: 12px; }
+    .more-details[open] > summary { margin-bottom: 8px; }
+    .more-details .field { margin-bottom: 7px; }
+    .callout { margin: 8px 0; padding: 8px 9px; border-left: 4px solid var(--ink); background: var(--panel); font-size: 11px; }
+    .actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
+    .focus-demo { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+    .state-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+    .state-card { padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+    .state-card h3 { margin-bottom: 3px; }
+    .state-card p { margin: 0; color: var(--muted); font-size: 11px; }
+    .dark-preview { background: #1c1917; color: #fafaf9; border-radius: 9px; padding: 12px; }
+    .dark-preview h3 { color: #fafaf9; }
+    .dark-preview p { color: #d6d3d1; font-size: 11px; }
+    .dark-preview .badge-confirmed { border-color: #fafaf9; background: #fafaf9; color: #1c1917; }
+    .dark-preview .badge-suggested { border-color: #fafaf9; background: transparent; color: #fafaf9; }
+    .dark-preview .badge-input { border-color: #fcd34d; background: repeating-linear-gradient(135deg, #292524, #292524 5px, #78350f 5px, #78350f 10px); color: #fafaf9; }
+    .dark-preview .phase { border-color: #cbd5e1; background: #334155; color: #f8fafc; }
+    .dark-preview .btn { background: transparent; color: #fafaf9; border-color: #a8a29e; }
+    .dark-preview .btn-primary { background: #fafaf9; color: #1c1917; }
+    .fine-print { margin-top: 32px; padding-top: 14px; border-top: 1px solid var(--line); color: var(--faint); font-size: 11px; }
+
+    @media (max-width: 980px) {
+      .pair { grid-template-columns: 1fr; }
+      .frame.mobile { max-width: 340px; }
+    }
+    @media (max-width: 720px) {
+      .dash-grid, .detail-grid, .review-grid { grid-template-columns: 1fr; }
+      .state-grid { grid-template-columns: 1fr 1fr; }
+      .source-grid, .form-grid, .compare { grid-template-columns: 1fr; }
+      .edit-row { grid-template-columns: 1fr 1fr; }
+      .deadline-row { grid-template-columns: 1fr; }
+      .row-badges { justify-content: flex-start; }
+      .doc { padding: 18px 12px 48px; }
+    }
+  </style>
+</head>
+<body>
+<a class="skip" href="#main" style="position:absolute;left:-999px;">Skip to wireframes</a>
+<div class="doc">
+  <header class="doc-head">
+    <p class="eyebrow">DueWatch · Task B step 1 · Wireframes only · Not production code</p>
+    <h1>Wireframes: dashboard, add flow, opportunity detail &amp; change review</h1>
+    <p class="lede">Low-fidelity layouts for the manual tracker and the later monitoring flow. Shared components and states are defined once and reused. Mobile-first layouts are shown beside desktop frames.</p>
+    <p class="sample-warning">FICTIONAL SAMPLE DATA — all names, dates, URLs and quoted sentences are invented for layout review. Sample "today": 23 Dec 2031.</p>
+    <nav class="toc" aria-label="Wireframe sections">
+      <a href="#states">Shared states</a>
+      <a href="#dashboard">1 · Dashboard</a>
+      <a href="#add-flow">2 · Add flow</a>
+      <a href="#opportunity-detail">3 · Opportunity detail</a>
+      <a href="#change-review">4 · Change review</a>
+    </nav>
+    <div class="legend-strip" aria-label="Badge and phase legend">
+      <span class="legend-item"><span class="badge badge-confirmed">✓ CONFIRMED</span> user-confirmed value</span>
+      <span class="legend-item"><span class="badge badge-suggested">? SUGGESTED</span> not yet confirmed</span>
+      <span class="legend-item"><span class="badge badge-input">! NEEDS YOUR INPUT</span> incomplete; cannot confirm</span>
+      <span class="legend-item"><span class="badge badge-dateonly">DATE ONLY — NO TIME</span> source date + effective cutoff in your time zone</span>
+      <span class="legend-item"><span class="badge badge-manual">MANUAL ENTRY</span> entered by user</span>
+      <span class="legend-item"><span class="phase">PHASE N</span> later-phase feature</span>
+    </div>
+  </header>
+
+  <main id="main">
+    <section id="states" class="screen" aria-labelledby="states-title">
+      <div class="screen-head">
+        <h2 id="states-title">Shared state library</h2>
+        <span class="phase">REUSED ON EVERY SCREEN</span>
+      </div>
+      <p class="screen-sub">Every screen uses these same state patterns. Screen sections below annotate only where a state has a screen-specific behaviour.</p>
+      <div class="state-grid">
+        <article class="state-card"><h3>Loading</h3><p>Skeletons keep layout stable; buttons show busy state and remain labelled. No spinner-only screens.</p></article>
+        <article class="state-card"><h3>Empty</h3><p>Calm one-line explanation plus the next useful action (e.g. “Add your first opportunity”).</p></article>
+        <article class="state-card"><h3>Error</h3><p>Unified error shape in plain language, retry control, and no stack traces. Never fails silently.</p></article>
+        <article class="state-card"><h3>Stale</h3><p>The dashboard shows the last successful scheduler run only when it is stale, with its age and a refresh action. Other screens show data age and a refresh/recheck action. Never present stale data as fresh.</p></article>
+        <article class="state-card"><h3>Quota exceeded</h3><p>Say which free-tier limit was hit, keep work queued, and show when it will retry. Visible status, not a dead end.</p></article>
+        <article class="state-card"><h3>Server waking up</h3><p>Calm <code>role="status" aria-live="polite"</code> banner while Render cold-starts; retry when ready.</p></article>
+      </div>
+      <div class="panel dark-preview" style="margin-top:10px;" aria-label="Dark theme component preview">
+        <h3>Dark theme component preview</h3>
+        <p>Wireframes use light frames for clarity; badges and status treatments retain shape, text and pattern in dark mode.</p>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0;">
+          <span class="badge badge-confirmed">✓ CONFIRMED</span>
+          <span class="badge badge-suggested">? SUGGESTED</span>
+          <span class="badge badge-input">! NEEDS YOUR INPUT</span>
+          <span class="badge badge-dateonly">DATE ONLY — NO TIME</span>
+          <span class="phase">PHASE 4 · MONITORING</span>
+          <button class="btn btn-primary" type="button">Primary</button>
+          <button class="btn" type="button">Secondary</button>
+        </div>
+        <div class="banner banner-wake" style="background:#292524;border-color:#57534e;color:#fafaf9;"><span role="status" aria-live="polite">⏳ Server waking up — this can take about a minute.</span></div>
+      </div>
+    </section>
+
+    <section id="dashboard" class="screen" aria-labelledby="dashboard-title">
+      <div class="screen-head">
+        <h2 id="dashboard-title">1 · Dashboard</h2>
+        <span class="phase">PHASE 1</span>
+        <span class="phase">PHASE 2+ STATUS</span>
+        <span class="phase">PHASE 4 SIDE PANELS</span>
+      </div>
+      <p class="screen-sub">Next deadlines first, urgency groups, needs-input summary, unreviewed changes, failed checks, and search/filter. The last scheduler run appears here only when it is stale.</p>
+      <div class="pair">
+        <div class="frame-wrap">
+          <div class="frame-label">Desktop frame</div>
+          <div class="frame desktop">
+            <div class="frame-body">
+              <div class="appbar">
+                <span class="brand">◈ DueWatch <small>wireframe</small></span>
+                <span class="search" role="search">Search opportunities, tags…</span>
+                <span class="user">Fictional Applicant · America/Toronto (UTC−5)</span>
+                <button class="btn btn-primary" type="button">+ Add opportunity</button>
+                <button class="btn btn-quiet" type="button" aria-label="Toggle light or dark theme">◐ Theme</button>
+              </div>
+              <div class="filters" aria-label="Search and filters">
+                <span class="chip chip-active">All active</span>
+                <span class="chip">Status: Any</span>
+                <span class="chip">Tags: sample</span>
+                <span class="chip">Sort: Next deadline</span>
+              </div>
+              <div class="dash-grid">
+                <div class="stack">
+                  <section class="group group-overdue" aria-label="Overdue deadlines">
+                    <div class="group-head"><span>Overdue</span><span class="count">1</span></div>
+                    <div class="deadline-row">
+                      <div>
+                        <div class="row-title">Mock Scholarship for Example Students</div>
+                        <div class="row-kind">Kind: <strong>final</strong></div>
+                        <span class="date-primary">20 Dec 2031 · 23:59 <span class="date-zone">your time (America/Toronto, UTC−5)</span></span>
+                        <span class="date-meta">Source: 21 Dec 2031, 04:59 Europe/London (UTC+0)</span>
+                      </div>
+                      <div class="row-badges"><span class="badge badge-confirmed">✓ CONFIRMED</span></div>
+                    </div>
+                  </section>
+
+                  <section class="group group-week" aria-label="Deadlines in the next 7 days">
+                    <div class="group-head"><span>Next 7 days</span><span class="count">1</span></div>
+                    <div class="deadline-row">
+                      <div>
+                        <div class="row-title">Sample Space Camp</div>
+                        <div class="row-kind">Kind: <strong>opens</strong></div>
+                        <span class="date-primary">28 Dec 2031 <span class="badge badge-dateonly">DATE ONLY — NO TIME</span></span>
+                        <span class="date-meta">Source date: 28 Dec 2031 · Europe/London (UTC+0) · No time given: treated as start of day in London</span>
+                        <span class="cutoff"><span class="cutoff-label">In your time zone</span>Opens 27 Dec 2031, 19:00 your time (America/Toronto, UTC−5)</span>
+                      </div>
+                      <div class="row-badges"><span class="badge badge-confirmed">✓ CONFIRMED</span></div>
+                    </div>
+                  </section>
+
+                  <section class="group group-month" aria-label="Deadlines in the next 30 days">
+                    <div class="group-head"><span>Next 30 days</span><span class="count">1</span></div>
+                    <div class="deadline-row">
+                      <div>
+                        <div class="row-title">Widgetry MSc (sample programme)</div>
+                        <div class="row-kind">Kind: <strong>final</strong></div>
+                        <span class="date-primary">15 Jan 2032 · 17:00 <span class="date-zone">your time (America/Toronto, UTC−5)</span></span>
+                        <span class="date-meta">Source: 15 Jan 2032, 22:00 Europe/London (UTC+0)</span>
+                      </div>
+                      <div class="row-badges"><span class="badge badge-confirmed">✓ CONFIRMED</span></div>
+                    </div>
+                  </section>
+
+                  <section class="group group-later" aria-label="Later deadlines">
+                    <div class="group-head"><span>Later</span><span class="count">1</span></div>
+                    <div class="deadline-row">
+                      <div>
+                        <div class="row-title">Acme Fictional Foundation — Example Grant</div>
+                        <div class="row-kind">Kind: <strong>result</strong></div>
+                        <span class="date-primary">14 Mar 2032 <span class="badge badge-suggested">? SUGGESTED</span></span>
+                        <span class="date-meta">Awaiting your confirmation · source time zone unavailable</span>
+                      </div>
+                      <div class="row-badges"><a href="#add-flow" style="font-size:11px;font-weight:700;">Review →</a></div>
+                    </div>
+                  </section>
+                </div>
+
+                <aside class="side" aria-label="Dashboard side panels">
+                  <div class="side-card">
+                    <h3>Needs your input</h3>
+                    <p>2 suggested deadlines need a year or time zone before they can be confirmed.</p>
+                    <a href="#add-flow">Open review →</a> <span class="phase">PHASE 3 · EXTRACTION</span>
+                  </div>
+                  <div class="side-card">
+                    <h3>Unreviewed changes <span class="count">1</span></h3>
+                    <p>Kind final: <span class="diff-old">10 Feb 2032</span> → <span class="diff-new">12 Feb 2032</span></p>
+                    <a href="#change-review">Review change →</a> <span class="phase">PHASE 4 · MONITORING</span>
+                  </div>
+                  <div class="side-card">
+                    <h3>Pages that failed to check <span class="count">1</span></h3>
+                    <p>Widgetry MSc (sample programme) — 3 consecutive failures.</p>
+                    <span class="phase">PHASE 4 · MONITORING</span>
+                  </div>
+                </aside>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="frame-wrap">
+          <div class="frame-label">Mobile frame (375px)</div>
+          <div class="frame mobile">
+            <div class="frame-body">
+              <div class="appbar">
+                <span class="brand">◈ DueWatch</span>
+                <span class="spacer"></span>
+                <button class="btn btn-primary" type="button">+ Add</button>
+                <button class="btn btn-quiet" type="button" aria-label="Toggle theme">◐</button>
+              </div>
+              <div class="user">Fictional Applicant · America/Toronto (UTC−5)</div>
+              <span class="search">Search opportunities, tags…</span>
+              <div class="filters"><span class="chip chip-active">All active</span><span class="chip">Filters (2)</span></div>
+              <div class="group group-overdue">
+                <div class="group-head"><span>Overdue</span><span class="count">1</span></div>
+                <div class="deadline-row">
+                  <div>
+                    <div class="row-title">Mock Scholarship for Example Students</div>
+                    <div class="row-kind">Kind: <strong>final</strong></div>
+                    <span class="date-primary">20 Dec 2031 · 23:59 your time (America/Toronto, UTC−5)</span>
+                    <span class="date-meta">Source: 21 Dec 2031, 04:59 Europe/London (UTC+0)</span>
+                    <div class="row-badges"><span class="badge badge-confirmed">✓ CONFIRMED</span></div>
+                  </div>
+                </div>
+              </div>
+              <div class="group group-week">
+                <div class="group-head"><span>Next 7 days</span><span class="count">1</span></div>
+                <div class="deadline-row">
+                  <div>
+                    <div class="row-title">Sample Space Camp</div>
+                    <div class="row-kind">Kind: <strong>opens</strong></div>
+                    <span class="date-primary">28 Dec 2031 <span class="badge badge-dateonly">DATE ONLY — NO TIME</span></span>
+                    <span class="date-meta">Source date: 28 Dec 2031 · Europe/London (UTC+0) · No time given: treated as start of day in London</span>
+                    <span class="cutoff"><span class="cutoff-label">In your time zone</span>Opens 27 Dec 2031, 19:00 your time (America/Toronto, UTC−5)</span>
+                    <div class="row-badges"><span class="badge badge-confirmed">✓ CONFIRMED</span></div>
+                  </div>
+                </div>
+              </div>
+              <div class="side-card"><h3>Needs your input</h3><p>2 suggested deadlines need a year or time zone.</p><a href="#add-flow">Open review →</a> <span class="phase">PHASE 3 · EXTRACTION</span></div>
+              <div class="side-card"><h3>Unreviewed changes <span class="count">1</span></h3><p>Kind final: <span class="diff-old">10 Feb</span> → <span class="diff-new">12 Feb 2032</span></p><a href="#change-review">Review change →</a> <span class="phase">PHASE 4 · MONITORING</span></div>
+              <div class="side-card"><h3>Pages that failed to check <span class="count">1</span></h3><p>Widgetry MSc (sample programme) — 3 failures</p><span class="phase">PHASE 4 · MONITORING</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p class="anno"><strong>Dashboard notes:</strong> Urgency groups use the effective cutoff in the user's time zone, including date-only deadlines. The last successful scheduler run appears only when stale (for example, older than 2 hours), with its age and a refresh action; the last-run indicator belongs to Phase 2+. Empty → “Add your first opportunity” primary and “Enter manually” secondary. Loading → skeleton group rows. Error → unified error card with Retry. Quota exceeded → shared banner above groups. Server waking up → shared live banner. Search/filter no-results → “No deadlines match these filters” + Clear filters. On mobile, Next 30 days and Later stack identically and every row stacks vertically with full-width badges.</p>
+    </section>
+
+    <section id="add-flow" class="screen" aria-labelledby="add-title">
+      <div class="screen-head">
+        <h2 id="add-title">2 · Add flow</h2>
+        <span class="phase">PHASE 1 MANUAL</span>
+        <span class="phase">PHASE 3 LINK + SUGGESTED REVIEW</span>
+      </div>
+      <p class="screen-sub">Three steps: choose source, enter/review details, confirm. Manual entry shows date-only and manually entered deadlines; link extraction shows suggested dates that need input.</p>
+      <div class="pair">
+        <div class="frame-wrap">
+          <div class="frame-label">Desktop frame</div>
+          <div class="frame desktop">
+            <div class="frame-body">
+              <div class="appbar">
+                <span class="brand">◈ DueWatch</span>
+                <span class="muted" style="font-size:12px;">Add opportunity</span>
+                <span class="spacer"></span>
+                <button class="btn btn-quiet" type="button">Cancel</button>
+              </div>
+              <div class="stepper" aria-label="Add flow steps">
+                <span class="step step-active">1 · Source</span>
+                <span class="step">2 · Details &amp; deadlines</span>
+                <span class="step">3 · Review &amp; confirm</span>
+              </div>
+
+              <div class="dash-grid">
+                <div class="stack">
+                  <section class="panel" aria-labelledby="source-title">
+                    <div class="panel-head"><h3 id="source-title">1 · Choose a source</h3></div>
+                    <div class="source-grid">
+                      <div class="source-card selected">
+                        <h3>Enter manually <span class="phase">PHASE 1</span></h3>
+                        <p>Type the details yourself. Works when a page is behind a login, JavaScript-only, or unavailable.</p>
+                      </div>
+                      <div class="source-card">
+                        <h3>Paste a link <span class="phase">PHASE 3 · LINK EXTRACTION</span></h3>
+                        <label class="field">Public page URL
+                          <input class="input" type="url" value="https://example.invalid/widgetry-admissions" readonly aria-label="Fictional example URL">
+                        </label>
+                        <p class="helper">We read the public page and suggest deadlines for you to confirm.</p>
+                      </div>
+                    </div>
+                  </section>
+
+                  <section class="panel" aria-labelledby="details-title">
+                    <div class="panel-head"><h3 id="details-title">2 · Details &amp; deadlines</h3><span class="phase">PHASE 1 · MANUAL ENTRY</span></div>
+                    <div class="form-grid">
+                      <label class="field span-2">Opportunity title
+                        <input class="input" type="text" value="Widgetry MSc (sample programme)" readonly>
+                      </label>
+                    </div>
+
+                    <div class="deadline-edit" style="margin-top:9px;">
+                      <div class="edit-row">
+                        <label class="field">Deadline kind
+                          <select class="input" aria-label="Deadline kind"><option>opens</option><option>early</option><option selected>final</option><option>documents</option><option>result</option></select>
+                        </label>
+                        <label class="field">Date
+                          <input class="input" type="text" value="10 Feb 2032" readonly aria-label="Date">
+                        </label>
+                        <label class="field">Time (optional)
+                          <input class="input" type="text" value="" placeholder="Empty = date-only" readonly aria-label="Optional time">
+                        </label>
+                        <label class="field">Source time zone (required)
+                          <select class="input" aria-label="Source time zone" required><option selected>Europe/London (UTC+0)</option></select>
+                        </label>
+                        <button class="btn btn-quiet" type="button" aria-label="Remove deadline">Remove</button>
+                      </div>
+                      <div class="summary-line">
+                        <span class="badge badge-dateonly">DATE ONLY — NO TIME</span>
+                        <span class="badge badge-manual">MANUAL ENTRY</span>
+                        <span class="helper">Empty time means date-only.</span>
+                      </div>
+                      <span class="cutoff"><span class="cutoff-label">Effective cutoff in your time zone</span>Submit before 9 Feb 2032, 19:00 your time (America/Toronto, UTC−5)</span>
+
+                      <div class="edit-row">
+                        <label class="field">Deadline kind
+                          <select class="input" aria-label="Second deadline kind"><option>opens</option><option>early</option><option>final</option><option selected>documents</option><option>result</option></select>
+                        </label>
+                        <label class="field">Date
+                          <input class="input" type="text" value="1 Mar 2032" readonly aria-label="Second deadline date">
+                        </label>
+                        <label class="field">Time (optional)
+                          <input class="input" type="text" value="12:00" placeholder="Empty = date-only" readonly aria-label="Second deadline optional time">
+                        </label>
+                        <label class="field">Source time zone (required)
+                          <select class="input" aria-label="Second deadline time zone" required><option selected>America/Toronto (UTC−5)</option></select>
+                        </label>
+                        <button class="btn btn-quiet" type="button" aria-label="Remove second deadline">Remove</button>
+                      </div>
+                      <div class="summary-line">
+                        <span class="badge badge-manual">MANUAL ENTRY</span>
+                        <span class="helper">12:00 your time (America/Toronto, UTC−5).</span>
+                      </div>
+                      <button class="btn btn-quiet" type="button" style="justify-self:start;">+ Add another deadline</button>
+                    </div>
+
+                    <details class="more-details">
+                      <summary>More details — organisation, type, tags, status, documents, notes</summary>
+                      <div class="form-grid">
+                        <label class="field">Organisation
+                          <input class="input" type="text" value="Northwind Demo University" readonly>
+                        </label>
+                        <label class="field">Type
+                          <select class="input" aria-label="Opportunity type"><option>Master's programme (sample)</option></select>
+                        </label>
+                        <label class="field">Tags
+                          <input class="input" type="text" value="masters, sample" readonly>
+                        </label>
+                        <label class="field">Status
+                          <select class="input" aria-label="Status"><option>interested (sample)</option></select>
+                        </label>
+                      </div>
+                      <div style="margin-top:7px;">
+                        <h3>Document checklist</h3>
+                        <div class="check-list">
+                          <div class="check-row"><input type="checkbox" id="doc1"><label for="doc1">Sample transcript — required</label><span class="spacer"></span><button class="btn btn-quiet" type="button" aria-label="Remove sample transcript">Remove</button></div>
+                          <div class="check-row"><input type="checkbox" id="doc2"><label for="doc2">Portfolio PDF — optional sample</label><span class="spacer"></span><button class="btn btn-quiet" type="button" aria-label="Remove portfolio PDF">Remove</button></div>
+                        </div>
+                      </div>
+                      <label class="field" style="margin-top:7px;">Notes
+                        <textarea class="input" rows="2" readonly aria-label="Notes">Fictional note: ask referee about the sample form.</textarea>
+                      </label>
+                    </details>
+                    <div class="form-footer">
+                      <button class="btn btn-quiet" type="button">Cancel</button>
+                      <button class="btn btn-primary" type="button">Confirm &amp; save</button>
+                    </div>
+                    <p class="helper">Manual deadlines are not marked <strong>Confirmed</strong> until you press “Confirm &amp; save”.</p>
+                  </section>
+                </div>
+
+                <aside class="stack" aria-label="Suggested date review">
+                  <section class="panel">
+                    <div class="panel-head"><h3>3 · Review suggested dates</h3><span class="phase">PHASE 3 · LINK EXTRACTION</span></div>
+                    <p class="helper">Extracted dates start as <span class="badge badge-suggested">? SUGGESTED</span>. Unknown values stay empty, never guessed. Confirm is disabled until required fields are completed.</p>
+
+                    <article class="needs-card" aria-label="Suggested deadline missing year">
+                      <header><strong>Kind: final</strong><span class="badge badge-suggested">? SUGGESTED</span></header>
+                      <p class="date-line"><strong>14 March</strong> <span class="badge badge-input">! NEEDS YOUR INPUT — YEAR AND TIME ZONE MISSING</span></p>
+                      <p class="evidence"><strong>Evidence:</strong> “Applications close on 14 March.”</p>
+                      <label class="field">Year required
+                        <select class="input" aria-label="Year required" required><option>Select year…</option></select>
+                      </label>
+                      <label class="field">Source time zone (required)
+                        <select class="input" aria-label="Year-card source time zone" required><option>Select time zone…</option></select>
+                      </label>
+                      <p class="helper">Both the year and source time zone are needed. The evidence does not state a time zone, so none is preselected.</p>
+                      <button class="btn btn-full" type="button" disabled>Confirm date</button>
+                    </article>
+
+                    <article class="needs-card" aria-label="Suggested deadline missing time zone">
+                      <header><strong>Kind: early</strong><span class="badge badge-suggested">? SUGGESTED</span></header>
+                      <p class="date-line"><strong>20 April 2032 · 18:00</strong> <span class="badge badge-input">! NEEDS YOUR INPUT — TIME ZONE MISSING</span></p>
+                      <p class="evidence"><strong>Evidence:</strong> “Join our online Q&amp;A on 20 April 2032 at 18:00.”</p>
+                      <label class="field">Source time zone (required)
+                        <select class="input" aria-label="Source time zone required" required><option>Select time zone…</option></select>
+                      </label>
+                      <p class="helper">Never guess a time zone. Cannot be confirmed until completed.</p>
+                      <button class="btn btn-full" type="button" disabled>Confirm date</button>
+                    </article>
+                  </section>
+                </aside>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="frame-wrap">
+          <div class="frame-label">Mobile frame (375px)</div>
+          <div class="frame mobile">
+            <div class="frame-body">
+              <div class="appbar"><span class="brand">◈ Add opportunity</span><span class="spacer"></span><button class="btn btn-quiet" type="button">Cancel</button></div>
+              <div class="stepper"><span class="step step-active">1 Source</span><span class="step">2 Details</span><span class="step">3 Review</span></div>
+              <div class="source-card selected"><h3>Enter manually <span class="phase">PHASE 1</span></h3></div>
+              <div class="source-card"><h3>Paste a link <span class="phase">PHASE 3</span></h3><span class="search">https://example.invalid/…</span></div>
+              <div class="panel">
+                <h3>Details &amp; deadlines <span class="phase">PHASE 1</span></h3>
+                <label class="field">Title <input class="input" type="text" value="Widgetry MSc (sample programme)" readonly></label>
+                <div class="deadline-edit" style="margin-top:7px;">
+                  <div class="summary-line"><strong>Kind: final</strong><span class="badge badge-manual">MANUAL ENTRY</span></div>
+                  <div class="form-grid">
+                    <label class="field">Date <input class="input" type="text" value="10 Feb 2032" readonly aria-label="Mobile date"></label>
+                    <label class="field">Time (optional) <input class="input" type="text" value="" placeholder="Empty = date-only" readonly aria-label="Mobile optional time"></label>
+                  </div>
+                  <div class="summary-line">
+                    <span class="badge badge-dateonly">DATE ONLY — NO TIME</span>
+                    <span class="helper">Empty time means date-only.</span>
+                  </div>
+                  <label class="field">Source time zone (required)
+                    <select class="input" aria-label="Mobile source time zone" required><option selected>Europe/London (UTC+0)</option></select>
+                  </label>
+                  <span class="cutoff"><span class="cutoff-label">Effective cutoff in your time zone</span>Submit before 9 Feb 2032, 19:00 your time (America/Toronto, UTC−5)</span>
+                </div>
+                <div class="deadline-edit" style="margin-top:6px;">
+                  <div class="summary-line"><strong>Kind: documents</strong><span class="badge badge-manual">MANUAL ENTRY</span></div>
+                  <div class="form-grid">
+                    <label class="field">Date <input class="input" type="text" value="1 Mar 2032" readonly aria-label="Mobile documents date"></label>
+                    <label class="field">Time (optional) <input class="input" type="text" value="12:00" placeholder="Empty = date-only" readonly aria-label="Mobile documents optional time"></label>
+                  </div>
+                  <label class="field">Source time zone (required)
+                    <select class="input" aria-label="Mobile documents source time zone" required><option selected>America/Toronto (UTC−5)</option></select>
+                  </label>
+                  <p class="helper">12:00 your time (America/Toronto, UTC−5).</p>
+                </div>
+                <details class="more-details">
+                  <summary>More details — organisation, type, tags, status, documents, notes</summary>
+                  <label class="field">Organisation <input class="input" type="text" value="Northwind Demo University" readonly></label>
+                  <label class="field">Type <select class="input" aria-label="Mobile type"><option>Master's programme (sample)</option></select></label>
+                  <label class="field">Tags <input class="input" type="text" value="masters, sample" readonly></label>
+                  <label class="field">Status <select class="input" aria-label="Mobile status"><option>interested (sample)</option></select></label>
+                  <div class="check-row"><input type="checkbox" id="mdoc1"><label for="mdoc1">Sample transcript — required</label></div>
+                  <label class="field">Notes <textarea class="input" rows="2" readonly aria-label="Mobile notes">Fictional note: ask referee about the sample form.</textarea></label>
+                </details>
+                <button class="btn btn-primary btn-full" type="button" style="margin-top:8px;">Confirm &amp; save</button>
+              </div>
+              <div class="panel">
+                <h3>Review suggested dates <span class="phase">PHASE 3</span></h3>
+                <article class="needs-card">
+                  <header><strong>Kind: final</strong><span class="badge badge-suggested">? SUGGESTED</span></header>
+                  <p class="date-line"><strong>14 March</strong> <span class="badge badge-input">! NEEDS YOUR INPUT — YEAR AND TIME ZONE MISSING</span></p>
+                  <p class="evidence"><strong>Evidence:</strong> “Applications close on 14 March.”</p>
+                  <label class="field">Year required
+                    <select class="input" aria-label="Year required on mobile" required><option>Select year…</option></select>
+                  </label>
+                  <label class="field">Source time zone (required)
+                    <select class="input" aria-label="Mobile year-card time zone" required><option>Select time zone…</option></select>
+                  </label>
+                  <p class="helper">Both year and time zone are needed. The evidence states no time zone, so none is preselected.</p>
+                  <button class="btn btn-full" type="button" disabled>Confirm date</button>
+                </article>
+                <article class="needs-card">
+                  <header><strong>Kind: early</strong><span class="badge badge-suggested">? SUGGESTED</span></header>
+                  <p class="date-line"><strong>20 April 2032 · 18:00</strong> <span class="badge badge-input">! NEEDS YOUR INPUT — TIME ZONE MISSING</span></p>
+                  <p class="evidence"><strong>Evidence:</strong> “Join our online Q&amp;A on 20 April 2032 at 18:00.”</p>
+                  <label class="field">Source time zone (required)
+                    <select class="input" aria-label="Mobile time zone required" required><option>Select time zone…</option></select>
+                  </label>
+                  <p class="helper">Never guess a time zone. Cannot be confirmed until completed.</p>
+                  <button class="btn btn-full" type="button" disabled>Confirm date</button>
+                </article>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p class="anno"><strong>Add flow notes:</strong> Title, deadline kind (only opens, early, final, documents, result) and date come first, with an optional Time field beside Date; an empty Time means date-only and there is no separate checkbox. Organisation, type, tags, status, documents and notes live under “More details”, which is collapsed by default. Source time zone stays visible and required on every deadline, including suggested ones; when the evidence states no zone it is left unselected and both missing fields are called out. Date-only deadlines show the source date and the effective cutoff in the user's time zone. Manual deadlines are not confirmed until “Confirm &amp; save”. Link path saves the job row first, then runs immediately with progress; on failure or restart the hourly tick retries; quota/429 leaves the job queued and shows the shared quota-exceeded state. Phase 3 extraction states: queued → fetching → extracting → review; error → inline message + Retry. Mobile: sticky “Confirm &amp; save”; loading retains field labels; error appears inline beside the failed section with Retry; waking banner sits below app bar.</p>
+    </section>
+
+    <section id="opportunity-detail" class="screen" aria-labelledby="detail-title">
+      <div class="screen-head">
+        <h2 id="detail-title">3 · Opportunity detail</h2>
+        <span class="phase">PHASE 1</span>
+        <span class="phase">PHASE 2 REMINDERS</span>
+        <span class="phase">PHASE 4 MONITORING</span>
+      </div>
+      <p class="screen-sub">Shows confirmed deadlines, a manual-entry deadline, a date-only deadline, documents, notes, reminders (later), and monitoring (later).</p>
+      <div class="pair">
+        <div class="frame-wrap">
+          <div class="frame-label">Desktop frame</div>
+          <div class="frame desktop">
+            <div class="frame-body">
+              <div class="appbar">
+                <a href="#dashboard" style="font-size:12px;font-weight:700;text-decoration:none;">← Dashboard</a>
+                <span class="spacer"></span>
+                <button class="btn" type="button">Edit</button>
+                <button class="btn btn-quiet" type="button">Archive</button>
+              </div>
+              <div class="panel">
+                <div class="summary-line" style="justify-content:space-between;">
+                  <div>
+                    <h3 style="font-size:18px;margin:0;">Widgetry MSc (sample programme)</h3>
+                    <span class="muted" style="font-size:12px;">Northwind Demo University</span>
+                  </div>
+                  <div class="summary-line">
+                    <select class="input" style="width:auto;" aria-label="Status"><option>preparing</option></select>
+                    <span class="badge badge-manual">TAGS: MASTERS · SAMPLE</span>
+                  </div>
+                </div>
+                <p class="helper" style="margin-top:6px;">Source page: <span style="text-decoration:underline dotted;">https://example.invalid/widgetry-admissions</span> · Your time zone: America/Toronto (UTC−5)</p>
+              </div>
+
+              <div class="detail-grid">
+                <div class="stack">
+                  <section class="panel" aria-labelledby="deadlines-title">
+                    <div class="panel-head"><h3 id="deadlines-title">Deadlines</h3><span class="phase">PHASE 1</span><button class="btn btn-quiet" type="button">+ Add deadline</button></div>
+                    <div class="detail-list">
+                      <article class="detail-item">
+                        <div class="detail-item-head"><strong>Kind: opens</strong><span class="badge badge-confirmed">✓ CONFIRMED</span></div>
+                        <span class="date-primary">1 Oct 2031 · 09:00 <span class="date-zone">your time (America/Toronto, UTC−4)</span></span>
+                        <span class="date-meta">Source: 14:00 Europe/London (UTC+1)</span>
+                      </article>
+                      <article class="detail-item">
+                        <div class="detail-item-head"><strong>Kind: final</strong><span class="badge badge-confirmed">✓ CONFIRMED</span></div>
+                        <span class="date-primary">10 Feb 2032 <span class="badge badge-dateonly">DATE ONLY — NO TIME</span></span>
+                        <span class="date-meta">Source date: 10 Feb 2032 · Europe/London (UTC+0) · No time given: treated as start of day in London</span>
+                        <span class="cutoff"><span class="cutoff-label">Effective cutoff in your time zone</span>Submit before 9 Feb 2032, 19:00 your time (America/Toronto, UTC−5)</span>
+                      </article>
+                      <article class="detail-item">
+                        <div class="detail-item-head"><strong>Kind: documents</strong><span class="row-badges"><span class="badge badge-manual">MANUAL ENTRY</span><span class="badge badge-confirmed">✓ CONFIRMED</span></span></div>
+                        <span class="date-primary">1 Mar 2032 · 12:00 <span class="date-zone">your time (America/Toronto, UTC−5)</span></span>
+                        <span class="date-meta">Manually entered by you · source zone: America/Toronto (UTC−5) · evidence: “Entered manually”</span>
+                      </article>
+                    </div>
+                  </section>
+
+                  <section class="panel" aria-labelledby="docs-title">
+                    <div class="panel-head"><h3 id="docs-title">Document checklist</h3><button class="btn btn-quiet" type="button">+ Add document</button></div>
+                    <div class="check-list">
+                      <div class="check-row"><input type="checkbox" id="d1"><label for="d1">Sample transcript — required</label><span class="spacer"></span><span class="helper">due 10 Feb 2032 (date only)</span></div>
+                      <div class="check-row"><input type="checkbox" id="d2" checked><label for="d2">Portfolio PDF — optional sample</label><span class="spacer"></span><span class="helper">due 1 Mar 2032</span></div>
+                    </div>
+                  </section>
+
+                  <section class="panel">
+                    <h3>Notes</h3>
+                    <p>Fictional note: ask referee about the sample form. Private to you; never sent to the LLM.</p>
+                  </section>
+                </div>
+
+                <aside class="side" aria-label="Opportunity side panels">
+                  <section class="panel">
+                    <div class="panel-head"><h3>Reminders</h3><span class="phase">PHASE 2 · REMINDERS</span></div>
+                    <div class="summary-line" style="margin-bottom:6px;">
+                      <span class="chip">30d</span><span class="chip">14d</span><span class="chip">7d</span><span class="chip">3d</span><span class="chip">1d</span>
+                    </div>
+                    <p class="helper">Editable per opportunity. Delivered by Email (Brevo HTTPS API) and Web Push (VAPID), starting 09:00 your time and before the cutoff. Never a backlog; at most one reminder with actual days left.</p>
+                  </section>
+
+                  <section class="panel">
+                    <div class="panel-head"><h3>Monitoring</h3><span class="phase">PHASE 4 · MONITORING</span></div>
+                    <div class="summary-line" style="margin-bottom:6px;"><strong>Active</strong><span class="state-chip">Monitoring on</span></div>
+                    <p class="helper">Last checked: 23 Dec 2031, 11:05 UTC</p>
+                    <div class="actions">
+                      <button class="btn" type="button">Check now</button>
+                      <button class="btn btn-quiet" type="button">Pause</button>
+                    </div>
+                    <p class="helper"><a href="#change-review">1 unreviewed change → Change review</a></p>
+                  </section>
+                </aside>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="frame-wrap">
+          <div class="frame-label">Mobile frame (375px)</div>
+          <div class="frame mobile">
+            <div class="frame-body">
+              <div class="appbar"><a href="#dashboard" style="font-size:12px;font-weight:700;text-decoration:none;">←</a><span class="brand">Widgetry MSc</span><span class="spacer"></span><button class="btn btn-quiet" type="button">Edit</button></div>
+              <div class="panel">
+                <span class="muted" style="font-size:11px;">Northwind Demo University</span>
+                <div class="summary-line"><select class="input" style="width:auto;" aria-label="Mobile status"><option>preparing</option></select><span class="badge badge-manual">TAGS: MASTERS · SAMPLE</span></div>
+                <p class="helper">Your zone: America/Toronto (UTC−5)</p>
+              </div>
+              <section class="panel">
+                <div class="panel-head"><h3>Deadlines</h3><span class="phase">PHASE 1</span></div>
+                <div class="detail-list">
+                  <article class="detail-item">
+                    <div class="detail-item-head"><strong>Kind: opens</strong><span class="badge badge-confirmed">✓ CONFIRMED</span></div>
+                    <span class="date-primary">1 Oct 2031 · 09:00 your time (America/Toronto, UTC−4)</span>
+                    <span class="date-meta">Source: 14:00 Europe/London (UTC+1)</span>
+                  </article>
+                  <article class="detail-item">
+                    <div class="detail-item-head"><strong>Kind: final</strong><span class="badge badge-confirmed">✓ CONFIRMED</span></div>
+                    <span class="date-primary">10 Feb 2032 <span class="badge badge-dateonly">DATE ONLY — NO TIME</span></span>
+                    <span class="date-meta">Source date: 10 Feb 2032 · Europe/London (UTC+0) · No time given: treated as start of day in London</span>
+                    <span class="cutoff"><span class="cutoff-label">Effective cutoff in your time zone</span>Submit before 9 Feb 2032, 19:00 your time (America/Toronto, UTC−5)</span>
+                  </article>
+                  <article class="detail-item">
+                    <div class="detail-item-head"><strong>Kind: documents</strong><span class="row-badges"><span class="badge badge-manual">MANUAL ENTRY</span><span class="badge badge-confirmed">✓ CONFIRMED</span></span></div>
+                    <span class="date-primary">1 Mar 2032 · 12:00 your time (America/Toronto, UTC−5)</span>
+                    <span class="date-meta">Source zone: America/Toronto (UTC−5)</span>
+                  </article>
+                </div>
+              </section>
+              <section class="panel">
+                <h3>Document checklist</h3>
+                <div class="check-row"><input type="checkbox" id="md1"><label for="md1">Sample transcript — required</label></div>
+              </section>
+              <section class="panel">
+                <div class="panel-head"><h3>Reminders</h3><span class="phase">PHASE 2 · REMINDERS</span></div>
+                <p class="helper">30/14/7/3/1 days before; 09:00 your time; Email + Web Push; no backlog.</p>
+              </section>
+              <section class="panel">
+                <div class="panel-head"><h3>Monitoring</h3><span class="phase">PHASE 4 · MONITORING</span></div>
+                <div class="actions"><button class="btn" type="button">Check now</button><button class="btn btn-quiet" type="button">Pause</button></div>
+                <p class="helper">Last checked 23 Dec 2031, 11:05 UTC · <a href="#change-review">1 unreviewed change</a></p>
+              </section>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p class="anno"><strong>Detail notes:</strong> Every date is shown in the user's time zone with the source zone available; offsets follow daylight saving at the displayed date (for example, 1 Oct 2031 is UTC−4 in Toronto and UTC+1 in London). Date-only deadlines show the source date, the plain-language rule “No time given: treated as start of day in London”, and the prominent effective cutoff in the user's zone; urgency uses that cutoff. Suggested dates stay visibly Suggested until confirmed. Monitoring (Phase 4): “Check now” saves a job row and runs immediately with progress, is rate limited, and retries on the hourly tick after failure or restart; a failed check is never shown as a change, and after 3 consecutive failures tell the user once. Mobile sections stack in this order; Edit and Add deadline stay reachable. Loading → skeleton header + rows; Empty → inline prompt with add action; Error → unified error panel with Retry; Stale → data age + refresh; Quota exceeded / Server waking up → shared banners. Confirmed values are never overwritten automatically; edits require explicit user action.</p>
+    </section>
+
+    <section id="change-review" class="screen" aria-labelledby="review-title">
+      <div class="screen-head">
+        <h2 id="review-title">4 · Change review</h2>
+        <span class="phase">PHASE 4 · CHANGE REVIEW</span>
+      </div>
+      <p class="screen-sub">A proposed page update never overwrites a confirmed value. Show old vs new, evidence, classification, and an explicit choice.</p>
+      <div class="pair">
+        <div class="frame-wrap">
+          <div class="frame-label">Desktop frame</div>
+          <div class="frame desktop">
+            <div class="frame-body">
+              <div class="appbar">
+                <a href="#dashboard" style="font-size:12px;font-weight:700;text-decoration:none;">← Dashboard</a>
+                <span class="brand" style="margin-left:4px;">Change review</span>
+                <span class="spacer"></span>
+                <span class="phase">PHASE 4 · CHANGE MONITORING</span>
+              </div>
+              <div class="review-grid">
+                <aside class="panel" aria-label="Unreviewed changes queue">
+                  <div class="panel-head"><h3>Unreviewed changes</h3><span class="badge badge-input">2</span></div>
+                  <div class="queue">
+                    <div class="queue-item selected">
+                      <strong style="font-size:11px;">Northwind Demo University</strong>
+                      <p>final · deadline_changed · first seen 23 Dec 2031, 11:05 UTC</p>
+                    </div>
+                    <div class="queue-item">
+                      <strong style="font-size:11px;">Sample Space Camp</strong>
+                      <p>documents · requirement_changed · first seen 23 Dec 2031, 11:05 UTC</p>
+                    </div>
+                  </div>
+                </aside>
+
+                <section class="panel" aria-labelledby="change-detail-title">
+                  <div class="panel-head">
+                    <h3 id="change-detail-title">Kind: final</h3>
+                    <span class="phase">deadline_changed</span>
+                  </div>
+                  <p class="helper" style="margin-bottom:8px;">Widgetry MSc (sample programme) · Source page checked 23 Dec 2031, 11:05 UTC</p>
+
+                  <div class="compare">
+                    <div class="compare-card">
+                      <h4>Current confirmed value</h4>
+                      <span class="big-date">10 Feb 2032 <span class="badge badge-dateonly">DATE ONLY — NO TIME</span></span>
+                      <p class="helper">Source date: 10 Feb 2032 · Europe/London (UTC+0) · No time given: treated as start of day in London</p>
+                      <span class="cutoff"><span class="cutoff-label">Effective cutoff in your time zone</span>Submit before 9 Feb 2032, 19:00 your time (America/Toronto, UTC−5)</span>
+                      <span class="badge badge-confirmed" style="display:inline-flex;margin-top:6px;">✓ CONFIRMED</span>
+                      <p class="helper" style="margin-top:5px;">Stays active until you accept an update.</p>
+                    </div>
+                    <div class="compare-card">
+                      <h4>Proposed update</h4>
+                      <span class="big-date">12 Feb 2032 <span class="badge badge-dateonly">DATE ONLY — NO TIME</span></span>
+                      <p class="helper">Source date: 12 Feb 2032 · Europe/London (UTC+0) · No time given: treated as start of day in London</p>
+                      <span class="cutoff"><span class="cutoff-label">Effective cutoff in your time zone</span>Submit before 11 Feb 2032, 19:00 your time (America/Toronto, UTC−5)</span>
+                      <span class="badge badge-suggested" style="display:inline-flex;margin-top:6px;">? SUGGESTED — NOT CONFIRMED</span>
+                      <p class="helper" style="margin-top:5px;">Cannot be shown as confirmed before you accept.</p>
+                    </div>
+                  </div>
+
+                  <div class="evidence" style="margin-top:8px;">
+                    <strong>Evidence from page:</strong> “Applications now close on 12 February 2032.” <span class="muted">— literal page sentence.</span>
+                  </div>
+
+                  <div class="callout"><strong>Confirmed values are never overwritten automatically.</strong> Nothing changes unless you choose <em>Accept update</em>. Dismissing records your decision and keeps the current value.</div>
+
+                  <div class="actions">
+                    <button class="btn btn-primary focus-demo" type="button">Accept update</button>
+                    <button class="btn" type="button">Dismiss</button>
+                  </div>
+                </section>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="frame-wrap">
+          <div class="frame-label">Mobile frame (375px)</div>
+          <div class="frame mobile">
+            <div class="frame-body">
+              <div class="appbar"><a href="#dashboard" style="font-size:12px;font-weight:700;text-decoration:none;">←</a><span class="brand">Change review</span><span class="spacer"></span><span class="phase">PHASE 4</span></div>
+              <div class="queue-item selected"><strong style="font-size:11px;">Northwind Demo University</strong><p>final · deadline_changed · 23 Dec 2031, 11:05 UTC</p></div>
+              <p class="helper">1 of 2 unreviewed changes · queue selector</p>
+              <div class="panel">
+                <div class="panel-head"><h3>Kind: final</h3><span class="phase">deadline_changed</span></div>
+                <div class="compare-card">
+                  <h4>Current confirmed value</h4>
+                  <span class="big-date">10 Feb 2032</span>
+                  <span class="badge badge-dateonly">DATE ONLY — NO TIME</span>
+                  <span class="cutoff"><span class="cutoff-label">Effective cutoff in your time zone</span>Submit before 9 Feb 2032, 19:00 your time (America/Toronto, UTC−5)</span>
+                  <span class="badge badge-confirmed" style="margin-top:6px;">✓ CONFIRMED</span>
+                </div>
+                <div class="compare-card" style="margin-top:6px;">
+                  <h4>Proposed update</h4>
+                  <span class="big-date">12 Feb 2032</span>
+                  <span class="badge badge-dateonly">DATE ONLY — NO TIME</span>
+                  <span class="cutoff"><span class="cutoff-label">Effective cutoff in your time zone</span>Submit before 11 Feb 2032, 19:00 your time (America/Toronto, UTC−5)</span>
+                  <span class="badge badge-suggested" style="margin-top:6px;">? SUGGESTED — NOT CONFIRMED</span>
+                </div>
+                <div class="evidence" style="margin-top:8px;"><strong>Evidence:</strong> “Applications now close on 12 February 2032.”</div>
+                <div class="callout">Confirmed values are never overwritten automatically.</div>
+                <div class="actions">
+                  <button class="btn btn-primary" type="button">Accept update</button>
+                  <button class="btn" type="button">Dismiss</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p class="anno"><strong>Change review notes:</strong> Old and proposed values are the before/after comparison; no separate diff block. Show source date, source zone and effective cutoff for date-only deadlines. Classification labels: <code>deadline_changed</code>, <code>requirement_changed</code>, <code>status_changed</code>; <code>content_minor</code> changes are recorded in history without alerting. A login wall, soft 404, or very little text is a check failure, not a change. After 3 consecutive failures, tell the user once. Loading → queue and detail skeletons; Empty → “Nothing to review” with link to change history; Error → unified error + Retry; Stale → show “Last checked …” and refresh action; Quota exceeded / Server waking up → shared banners. Accept updates the confirmed value; Dismiss records the decision and keeps the current value. Keyboard focus outline stays visible on the primary action. Mobile stacks old above new; Accept/Dismiss are never hidden in a menu and stack full-width on narrow screens.</p>
+    </section>
+  </main>
+
+  <p class="fine-print">Fictional sample data only. Wireframes for review; no production code, API calls, or real personal data. Later-phase features are marked with PHASE tags: Phase 2 reminders, Phase 3 link extraction, Phase 4 change monitoring and review.</p>
+</div>
+</body>
+</html>
