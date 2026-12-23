@@ -40,24 +40,65 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
         with:
-          version: "latest"
+          version: "0.14.0"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install dependencies
-        run: uv pip install --system -e ".[dev]"
+      - name: Install locked dependencies
+        run: uv sync --locked --all-groups
       - name: Lint (ruff)
-        run: ruff check .
+        run: uv run --locked ruff check .
       - name: Format check (ruff)
-        run: ruff format --check .
+        run: uv run --locked ruff format --check .
       - name: Type check (mypy)
-        run: mypy app
+        run: uv run --locked mypy app
       - name: Unit tests (pytest)
-        run: pytest -m "not integration" --cov=app --cov-report=term-missing
+        run: uv run --locked pytest -m "not integration" --cov=app --cov-report=term-missing
       - name: Integration tests (pytest + Postgres)
-        run: pytest -m integration -v
+        run: uv run --locked pytest -m integration -v
       - name: Dependency audit (pip-audit)
-        run: pip-audit
+        run: uv run --locked pip-audit
+
+  backend-docker:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build backend Docker image
+        run: docker build --tag duewatch-backend:ci .
+      - name: Start container on Render PORT with dummy environment values
+        run: >-
+          docker run --detach --name duewatch-backend-ci
+          --env PORT=10000
+          --env ENV=production
+          --env SCHEDULER_SECRET=ci-dummy-scheduler-secret
+          --publish 10000:10000
+          duewatch-backend:ci
+      - name: Smoke-test /api/v1/health
+        run: |
+          set -euo pipefail
+          healthy=0
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent --show-error http://127.0.0.1:10000/api/v1/health --output /tmp/health.json; then
+              healthy=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "$healthy" -ne 1 ]; then
+            echo "health endpoint did not become ready"
+            exit 1
+          fi
+          cat /tmp/health.json
+          python3 -c 'import json; body = json.load(open("/tmp/health.json")); assert body["status"] == "ok", body; assert body["app_name"] == "DueWatch", body; assert body["version"], body'
+      - name: Print container logs on failure
+        if: failure()
+        run: docker logs duewatch-backend-ci || true
+      - name: Stop container
+        if: always()
+        run: docker rm --force duewatch-backend-ci || true
 
   frontend:
     runs-on: ubuntu-latest
