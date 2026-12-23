@@ -2,34 +2,66 @@
 
 Operational notes for the free-tier deployment. Keep updated as phases ship.
 
+## Live Services
+
+- **Frontend (Cloudflare Pages):** https://duewatch-djm.pages.dev
+- **Backend (Render):** https://duewatch-api.onrender.com
+- **Scheduler (Cloudflare Worker):** `duewatch-scheduler`
+- **Repository (public, branch `main`):** https://github.com/aditihundoo/DueWatch.git
+
 ## Service Roles
-- **Cloudflare Pages:** Static SPA + `/api/*` reverse proxy (`frontend/functions/api/[[path]].ts`).
+
+- **Cloudflare Pages:** Static SPA + `/api/*` reverse proxy (`frontend/functions/api/[[path]].ts`). `API_ORIGIN` is stored in the Pages project and points to the Render backend.
 - **Cloudflare Worker (`scheduler/`):** Hourly Cron Trigger (`5 * * * *` UTC) calling `POST ${API_ORIGIN}/api/v1/internal/tick`.
-- **Render (Free Docker Web Service):** FastAPI backend. Sleeps after 15 min idle (~1 min cold start).
-- **Neon Postgres (Free):** Primary database and persistent job queue. Auto-suspends after 5 min idle.
-- **GitHub Actions:** CI/CD only — never app cron jobs.
+- **Render (Free Docker Web Service):** FastAPI backend. Settings: Docker, root directory `backend`, region Singapore, Free plan, health check path `/api/v1/health`. Required env vars: `ENV=production`, `SCHEDULER_SECRET`, `DATABASE_URL` (must start with `postgresql+psycopg://`). Sleeps after 15 min idle (~1 min cold start).
+- **Neon Postgres (Free):** Primary database and persistent job queue. Auto-suspends after 5 min idle. Copy the connection string from Neon and use the `postgresql+psycopg://` prefix for `DATABASE_URL` on Render (the backend also normalizes `postgres://` and `postgresql://`, but Render should be configured with the required prefix).
+- **GitHub Actions:** CI/CD only — never app cron jobs. It runs backend lint/type checks/tests/audit (including Postgres integration tests), frontend lint/type/tests/build/e2e, scheduler checks, secret scan, and a Docker smoke test of `GET /api/v1/health` on Render's `PORT`.
 
 ## Health Check vs. Readiness
+
 - Configure Render's **Health Check Path** to `/api/v1/health`. It performs **no database query**, preventing Render checks from waking Neon or consuming Neon CU-hours.
 - Use `GET /api/v1/ready` manually or in post-deploy smoke checks to verify Postgres connectivity (`SELECT 1`).
 
 ## Render Cold Starts
+
 - First request after 15 min idle takes ~30–60 seconds while the container starts.
 - The frontend surfaces a calm **"Server waking up"** state when requests take longer than 3 seconds or hit a transient 502/503/504.
 - The Pages Function proxy applies an explicit `AbortController` timeout (70 s) so cold starts complete without hanging indefinitely.
 
-## Scheduler Recovery (Cloudflare Worker → `/api/v1/internal/tick`)
-- Rotate `SCHEDULER_SECRET` in both Render env vars and Cloudflare Worker secrets (`wrangler secret put SCHEDULER_SECRET`).
-- If a run fails or times out, jobs stay in Postgres and are picked up on the next hourly tick (no lost jobs; missed reminder offsets are suppressed per spec).
-- Logs contain HTTP status and aggregate counts only — never URLs, emails, names, or page text.
+## Manual Deployments
 
-## Deployment Checklist (Phase 0)
-1. **Neon:** Create project (free tier, no card), copy pooled or direct `DATABASE_URL` (`postgresql+psycopg://...`).
-2. **Render:** Create Web Service from GitHub repo (`backend/Dockerfile`, root dir `backend`, free plan, no card). Set `DATABASE_URL`, `SCHEDULER_SECRET`, `ENV=production`, `APP_NAME=DueWatch`. Set Health Check Path to `/api/v1/health`.
-3. **Cloudflare Pages:** Connect GitHub repo, root dir `frontend`, build command `pnpm build`, output dir `dist`. Set env var `API_ORIGIN=https://<render-service>.onrender.com`.
-4. **Cloudflare Worker (`scheduler/`):** Deploy via `wrangler deploy`, set `API_ORIGIN` var and `SCHEDULER_SECRET` secret via `wrangler secret put SCHEDULER_SECRET`.
+**Cloudflare Pages is deployed manually; a git push does not update it.** From `frontend` in Command Prompt:
+
+```bat
+npx --yes pnpm@9 build
+npx --yes wrangler@4.176.2 pages deploy dist --project-name duewatch --branch main
+```
+
+`API_ORIGIN` is already stored in the Pages project. Do not install or migrate to the `cf` CLI; keep using `npx --yes wrangler@4.176.2`.
+
+**The Cloudflare Worker is also deployed manually.** Run from `scheduler` only (running from the repo root tries to create a wrong Worker):
+
+```bat
+npx --yes wrangler@4.176.2 deploy
+```
+
+The Worker's `API_ORIGIN` var is in `scheduler/wrangler.toml`; store `SCHEDULER_SECRET` as a Worker secret.
+
+## Scheduler Recovery (Cloudflare Worker → `/api/v1/internal/tick`)
+
+- The Worker runs hourly at `05` minutes past the hour (UTC) and calls `POST /api/v1/internal/tick` with its 90 s request timeout. `runTickWithRetry` retries after HTTP `502`, `503`, or `504` with 20 s and 40 s waits.
+- Rotate `SCHEDULER_SECRET` in both Render env vars and Cloudflare Worker secrets (from `scheduler`: `npx --yes wrangler@4.176.2 secret put SCHEDULER_SECRET`).
+- If a run fails or times out, jobs stay in Postgres and are picked up on the next hourly tick (no lost jobs; missed reminder offsets are suppressed per spec).
+- Logs contain HTTP status and aggregate counts only — never URLs, emails, names, secrets, or page text.
+
+## Deployment Checklist
+
+1. **Neon:** Create a free Postgres project (no card). Copy the connection string and prefix it with `postgresql+psycopg://` for Render's `DATABASE_URL`.
+2. **Render:** Create a Free Docker Web Service from the repository with root directory `backend`, region Singapore, health check path `/api/v1/health`, and env vars `ENV=production`, `SCHEDULER_SECRET`, `DATABASE_URL`.
+3. **Cloudflare Pages:** Create the `duewatch` project and set `API_ORIGIN` to the Render origin (https://duewatch-api.onrender.com). Deploy manually from `frontend` with the commands above.
+4. **Cloudflare Worker (`scheduler/`):** Deploy from `scheduler` with the command above; confirm `API_ORIGIN` in `scheduler/wrangler.toml` and set `SCHEDULER_SECRET` with `npx --yes wrangler@4.176.2 secret put SCHEDULER_SECRET`.
 5. **Verify:**
-   - `GET https://<pages>.pages.dev/api/v1/health` → `200` (check Neon stays suspended).
-   - `GET https://<pages>.pages.dev/api/v1/ready` → `200` with `db: "ok"`.
-   - `POST https://<render>.onrender.com/api/v1/internal/tick` without secret → `401`; with secret → `200` zero counts.
-   - Confirm manual trigger of the Cloudflare Worker succeeds.
+   - `GET https://duewatch-djm.pages.dev/api/v1/health` → `200` (check Neon stays suspended).
+   - `GET https://duewatch-djm.pages.dev/api/v1/ready` → `200` with `{"status":"ok","db":"ok"}`.
+   - `POST https://duewatch-api.onrender.com/api/v1/internal/tick` without a secret → `401`; with the configured secret → `200` zero counts (Phase 0; job processing lands in Phase 2).
+   - Confirm manual trigger of `duewatch-scheduler` succeeds.

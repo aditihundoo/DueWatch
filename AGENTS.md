@@ -60,7 +60,7 @@ docker-compose.yml  .env.example  AGENTS.md  README.md
 
 ## Commands
 ### Backend (`/backend`)
-- `uv sync --all-groups` (or `pip install -e ".[dev]"`)
+- `uv sync --locked --all-groups`
 - `uv run ruff check .` / `uv run ruff format --check .`
 - `uv run mypy app`
 - `uv run pytest` (unit + integration; integration uses `TEST_DATABASE_URL` or `DATABASE_URL`)
