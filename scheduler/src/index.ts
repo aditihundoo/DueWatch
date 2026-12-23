@@ -91,12 +91,27 @@ export async function runScheduledTick(env: SchedulerEnv): Promise<number> {
   }
 }
 
+const RETRYABLE_STATUSES = [502, 503, 504];
+
+export async function runTickWithRetry(
+  env: SchedulerEnv,
+  delaysMs: number[] = [20_000, 40_000],
+): Promise<number> {
+  let status = await runScheduledTick(env);
+  for (const delay of delaysMs) {
+    if (!RETRYABLE_STATUSES.includes(status)) break;
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    status = await runScheduledTick(env);
+  }
+  return status;
+}
+
 export default {
   async scheduled(
     _event: ScheduledEventLike,
     env: SchedulerEnv,
     ctx: ExecutionContextLike,
   ): Promise<void> {
-    ctx.waitUntil(runScheduledTick(env));
+    ctx.waitUntil(runTickWithRetry(env));
   },
 };
