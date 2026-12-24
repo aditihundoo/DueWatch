@@ -41,8 +41,9 @@ BACKEND_ROOT = Path(__file__).resolve().parents[2]
 
 CLIENT_ID = "integration-client-id.apps.googleusercontent.com"
 CLIENT_SECRET = "integration-client-secret"
-REDIRECT_URI = "https://duewatch.test/api/v1/auth/google/callback"
-ALLOWED_ORIGIN = "https://duewatch.test"
+REDIRECT_URI = "https://duewatch-djm.pages.dev/api/v1/auth/google/callback"
+ALLOWED_ORIGIN = "https://duewatch-djm.pages.dev"
+BACKEND_URL = "https://duewatch-api.onrender.com"
 
 ALL_TABLES = (
     "users",
@@ -121,7 +122,7 @@ def auth_env(database_url: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[Non
     monkeypatch.setenv("GOOGLE_CLIENT_ID", CLIENT_ID)
     monkeypatch.setenv("GOOGLE_CLIENT_SECRET", CLIENT_SECRET)
     monkeypatch.setenv("GOOGLE_REDIRECT_URI", REDIRECT_URI)
-    monkeypatch.setenv("ALLOWED_ORIGINS", ALLOWED_ORIGIN)
+    monkeypatch.delenv("ALLOWED_ORIGINS", raising=False)
     get_settings.cache_clear()
     get_engine.cache_clear()
     yield
@@ -189,7 +190,7 @@ class FakeGoogleAdapter:
 def _client(adapter: FakeGoogleAdapter) -> TestClient:
     app = create_app()
     app.dependency_overrides[get_google_oauth_adapter] = lambda: adapter
-    return TestClient(app, base_url="https://testserver")
+    return TestClient(app, base_url=BACKEND_URL)
 
 
 def _set_cookie_headers(response: Any) -> list[str]:
@@ -317,7 +318,7 @@ def test_relogin_rotates_session_updates_profile_and_preserves_time_zone(
     active_adapter = [first_adapter]
     app = create_app()
     app.dependency_overrides[get_google_oauth_adapter] = lambda: active_adapter[0]
-    with TestClient(app, base_url="https://testserver") as client:
+    with TestClient(app, base_url=BACKEND_URL) as client:
         _login(client, first_adapter)
         first_token = client.cookies.get("duewatch_session")
         assert first_token
@@ -365,6 +366,29 @@ def test_relogin_rotates_session_updates_profile_and_preserves_time_zone(
     by_hash = {row["token_hash"]: row for row in sessions}
     assert by_hash[first_hash]["revoked_at"] is not None
     assert by_hash[second_hash]["revoked_at"] is None
+
+
+def test_logout_accepts_configured_public_origin_when_backend_host_differs(
+    auth_env: None, engine: Engine
+) -> None:
+    adapter = FakeGoogleAdapter()
+    with _client(adapter) as client:
+        assert client.base_url.host == "duewatch-api.onrender.com"
+        _login(client, adapter)
+        csrf_token = client.cookies.get("duewatch_csrf")
+        assert csrf_token
+
+        response = client.post(
+            "/api/v1/auth/logout",
+            headers={"Origin": ALLOWED_ORIGIN, "X-CSRF-Token": csrf_token},
+        )
+        assert response.status_code == 200
+        assert response.json() == {"status": "ok"}
+        assert client.get("/api/v1/me").status_code == 401
+
+    with engine.connect() as connection:
+        revoked_at = connection.execute(text("SELECT revoked_at FROM sessions")).scalar_one()
+    assert revoked_at is not None
 
 
 def test_logout_requires_origin_and_csrf_and_revokes_only_current_session(

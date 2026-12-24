@@ -29,6 +29,7 @@ from app.db.models import RateLimit, User
 from app.db.models import Session as AuthSession
 from app.domain.auth import (
     GoogleIdentity,
+    canonical_origin,
     constant_time_equals,
     generate_token,
     hash_token,
@@ -567,10 +568,6 @@ def revoke_session(
         ) from exc
 
 
-def _normalize_origin(origin: str) -> str:
-    return origin.strip().rstrip("/").lower()
-
-
 def verify_origin(
     *,
     origin: str | None,
@@ -579,8 +576,13 @@ def verify_origin(
 ) -> None:
     """Require an allowlisted Origin, or an explicit same-origin Fetch Metadata header."""
     if origin:
-        allowed = {_normalize_origin(value) for value in allowed_origins if value.strip()}
-        if _normalize_origin(origin) not in allowed:
+        allowed = {
+            normalized
+            for normalized in (canonical_origin(value) for value in allowed_origins)
+            if normalized is not None
+        }
+        request_origin = canonical_origin(origin)
+        if request_origin is None or request_origin not in allowed:
             raise AuthError(
                 status_code=403,
                 code="invalid_origin",

@@ -5,10 +5,12 @@ from __future__ import annotations
 import base64
 import hashlib
 import time
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 from urllib.parse import parse_qs, urlparse
+from uuid import uuid4
 
 import httpx
 import jwt
@@ -24,10 +26,13 @@ from app.adapters.google_oauth import (
     GoogleTokenExchangeError,
     GoogleTokenValidationError,
 )
+from app.api.v1 import auth as auth_api
 from app.core.config import Settings, get_settings
 from app.domain.auth import GoogleIdentity, constant_time_equals, hash_token, pkce_challenge
 from app.main import create_app
 from app.services.auth import (
+    CSRF_COOKIE,
+    CSRF_HEADER,
     OAUTH_FLOW_COOKIE,
     OAUTH_FLOW_COOKIE_PATH,
     OAUTH_FLOW_TTL,
@@ -274,6 +279,7 @@ def test_origin_and_csrf_validation() -> None:
         ("https://evil.example", None),
         (None, "cross-site"),
         (None, None),
+        ("null", None),
     ]:
         with pytest.raises(AuthError) as exc_info:
             verify_origin(
@@ -302,6 +308,70 @@ def test_origin_and_csrf_validation() -> None:
                 expected_csrf_hash=hash_token(token),
             )
         assert exc_info.value.code == "csrf_failed"
+
+
+def test_trusted_origin_falls_back_to_google_redirect_uri_and_rejects_foreign() -> None:
+    settings = Settings(
+        allowed_origins="",
+        google_redirect_uri="https://duewatch-djm.pages.dev/api/v1/auth/google/callback",
+    )
+    assert settings.allowed_origin_list == ["https://duewatch-djm.pages.dev"]
+
+    verify_origin(
+        origin="https://duewatch-djm.pages.dev",
+        sec_fetch_site=None,
+        allowed_origins=settings.allowed_origin_list,
+    )
+    with pytest.raises(AuthError) as exc_info:
+        verify_origin(
+            origin="https://evil.example",
+            sec_fetch_site=None,
+            allowed_origins=settings.allowed_origin_list,
+        )
+    assert exc_info.value.code == "invalid_origin"
+
+
+def test_explicit_allowed_origins_override_redirect_uri_origin() -> None:
+    settings = Settings(
+        allowed_origins="https://public.example/, http://localhost:5173",
+        google_redirect_uri="https://other.example/api/v1/auth/google/callback",
+    )
+    assert settings.allowed_origin_list == ["https://public.example", "http://localhost:5173"]
+
+
+def test_logout_uses_configured_public_origin_when_backend_host_differs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ALLOWED_ORIGINS", "")
+    monkeypatch.setenv(
+        "GOOGLE_REDIRECT_URI",
+        "https://duewatch-djm.pages.dev/api/v1/auth/google/callback",
+    )
+    get_settings.cache_clear()
+    csrf_token = "csrf-token-value"
+    monkeypatch.setattr(auth_api, "_db_session", lambda: nullcontext(object()))
+    monkeypatch.setattr(auth_api, "revoke_session", lambda db, session_id: None)
+
+    app = create_app()
+    app.dependency_overrides[auth_api.require_auth] = lambda: SimpleNamespace(
+        session=SimpleNamespace(id=uuid4(), csrf_token_hash=hash_token(csrf_token))
+    )
+    headers = {
+        "Origin": "https://duewatch-djm.pages.dev",
+        CSRF_HEADER: csrf_token,
+        "Cookie": f"{CSRF_COOKIE}={csrf_token}",
+    }
+    with TestClient(app, base_url="https://duewatch-api.onrender.com") as test_client:
+        allowed = test_client.post("/api/v1/auth/logout", headers=headers)
+        assert allowed.status_code == 200
+        assert allowed.json() == {"status": "ok"}
+
+        foreign = test_client.post(
+            "/api/v1/auth/logout",
+            headers={**headers, "Origin": "https://evil.example"},
+        )
+        assert foreign.status_code == 403
+        assert foreign.json()["code"] == "invalid_origin"
 
 
 def test_google_config_validation_messages() -> None:

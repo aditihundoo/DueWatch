@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import secrets
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 
 @dataclass(frozen=True)
@@ -38,3 +39,41 @@ def pkce_challenge(verifier: str) -> str:
 def constant_time_equals(left: str, right: str) -> bool:
     """Compare two strings without leaking matching-prefix timing."""
     return hmac.compare_digest(left.encode("utf-8"), right.encode("utf-8"))
+
+
+def canonical_origin(value: str, *, allow_path: bool = False) -> str | None:
+    """Return a canonical http(s) origin (``scheme://host[:port]``), or ``None``.
+
+    Accepts either an ``Origin`` header value or an absolute URL and keeps only
+    its origin, dropping default ports. Credentials, queries, fragments, paths
+    (unless ``allow_path``), and non-http(s) schemes are rejected so comparisons
+    stay exact and closed.
+    """
+    candidate = value.strip()
+    if not candidate:
+        return None
+    try:
+        parsed = urlsplit(candidate)
+    except ValueError:
+        return None
+    scheme = parsed.scheme.lower()
+    if scheme not in ("http", "https"):
+        return None
+    if parsed.username is not None or parsed.password is not None:
+        return None
+    if parsed.query or parsed.fragment:
+        return None
+    if not allow_path and parsed.path not in ("", "/"):
+        return None
+    hostname = parsed.hostname
+    if not hostname:
+        return None
+    try:
+        port = parsed.port
+    except ValueError:
+        return None
+    host = f"[{hostname.lower()}]" if ":" in hostname else hostname.lower()
+    default_port = 443 if scheme == "https" else 80
+    if port is None or port == default_port:
+        return f"{scheme}://{host}"
+    return f"{scheme}://{host}:{port}"

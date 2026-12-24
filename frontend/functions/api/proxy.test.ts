@@ -57,4 +57,34 @@ describe("Pages API proxy", () => {
 
     fetchSpy.mockRestore();
   });
+
+  it("forwards the browser Origin and CSRF header while targeting the backend host", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response(JSON.stringify({ status: "ok" }), { status: 200 }));
+
+    const response = await onRequest({
+      request: new Request("https://duewatch-djm.pages.dev/api/v1/auth/logout", {
+        method: "POST",
+        headers: {
+          Origin: "https://duewatch-djm.pages.dev",
+          "X-CSRF-Token": "csrf-token-value",
+          Cookie: "duewatch_csrf=csrf-token-value",
+        },
+      }),
+      env: { API_ORIGIN: "https://duewatch-api.onrender.com" },
+    });
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchSpy.mock.calls[0] ?? [];
+    expect(url).toBe("https://duewatch-api.onrender.com/api/v1/auth/logout");
+    const forwardedHeaders = new Headers(init?.headers);
+    expect(forwardedHeaders.get("origin")).toBe("https://duewatch-djm.pages.dev");
+    expect(forwardedHeaders.get("host")).toBe("duewatch-api.onrender.com");
+    expect(forwardedHeaders.get("x-forwarded-host")).toBe("duewatch-djm.pages.dev");
+    expect(forwardedHeaders.get("x-csrf-token")).toBe("csrf-token-value");
+    expect(response.status).toBe(200);
+
+    fetchSpy.mockRestore();
+  });
 });

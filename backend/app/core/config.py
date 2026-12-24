@@ -9,6 +9,8 @@ from typing import Literal
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from app.domain.auth import canonical_origin
+
 APP_NAME = "DueWatch"
 APP_VERSION = "0.1.0"
 
@@ -30,7 +32,7 @@ class Settings(BaseSettings):
     database_url: str = ""
     scheduler_secret: str = ""
     enable_test_auth: bool = False
-    allowed_origins: str = Field(default="http://localhost:5173")
+    allowed_origins: str = Field(default="")
 
     google_client_id: str = ""
     google_client_secret: str = ""
@@ -38,7 +40,22 @@ class Settings(BaseSettings):
 
     @property
     def allowed_origin_list(self) -> list[str]:
-        return [origin.strip() for origin in self.allowed_origins.split(",") if origin.strip()]
+        """Trusted browser origins for CSRF checks.
+
+        Explicit ``ALLOWED_ORIGINS`` entries take precedence. When unset or
+        blank, the public origin is derived from ``GOOGLE_REDIRECT_URI`` so the
+        browser-facing origin works even though the backend host differs behind
+        the Pages proxy. Never derives from request Host or forwarded headers.
+        """
+        origins: list[str] = []
+        for raw in self.allowed_origins.split(","):
+            origin = canonical_origin(raw)
+            if origin is not None and origin not in origins:
+                origins.append(origin)
+        if origins:
+            return origins
+        redirect_origin = canonical_origin(self.google_redirect_uri, allow_path=True)
+        return [redirect_origin] if redirect_origin is not None else []
 
     def validate_startup(self) -> None:
         if self.env == "production" and self.enable_test_auth:
