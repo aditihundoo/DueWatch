@@ -22,6 +22,17 @@ Operational notes for the free-tier deployment. Keep updated as phases ship.
 - Configure Render's **Health Check Path** to `/api/v1/health`. It performs **no database query**, preventing Render checks from waking Neon or consuming Neon CU-hours.
 - Use `GET /api/v1/ready` manually or in post-deploy smoke checks to verify Postgres connectivity (`SELECT 1`).
 
+## Database Migrations
+
+- Alembic owns the schema. Revision `0001_initial_schema` creates all 14 tables, composite ownership foreign keys, confirmation/date validity constraints, and an IANA time-zone trigger on `deadlines`.
+- Render's Free plan does **not** support pre-deploy commands (paid compute plans only; verified at https://render.com/docs/deploys#pre-deploy-command on 2026-12-24). The backend container therefore runs `alembic upgrade head` before starting Uvicorn; a failed migration exits the container and is visible in Render logs.
+- Migrations acquire `pg_advisory_xact_lock` inside the migration transaction, so concurrent container starts serialize safely and the lock releases on commit/rollback. This works with Neon's transaction-pooled connections.
+- To apply migrations manually (for example locally with `DATABASE_URL` set), run from `backend`:
+  ```bat
+  uv run --locked alembic upgrade head
+  ```
+- **Never downgrade Neon or production.** Downgrade/cross-user constraint integration tests run only against an explicit disposable `TEST_DATABASE_URL` whose database name contains `test`; they ignore `DATABASE_URL`.
+
 ## Render Cold Starts
 
 - First request after 15 min idle takes ~30–60 seconds while the container starts.
@@ -57,7 +68,7 @@ The Worker's `API_ORIGIN` var is in `scheduler/wrangler.toml`; store `SCHEDULER_
 ## Deployment Checklist
 
 1. **Neon:** Create a free Postgres project (no card). Copy the connection string and prefix it with `postgresql+psycopg://` for Render's `DATABASE_URL`.
-2. **Render:** Create a Free Docker Web Service from the repository with root directory `backend`, region Singapore, health check path `/api/v1/health`, and env vars `ENV=production`, `SCHEDULER_SECRET`, `DATABASE_URL`.
+2. **Render:** Create a Free Docker Web Service from the repository with root directory `backend`, region Singapore, health check path `/api/v1/health`, and env vars `ENV=production`, `SCHEDULER_SECRET`, `DATABASE_URL`. Each container start runs `alembic upgrade head` before Uvicorn (Free plan pre-deploy commands are paid-only).
 3. **Cloudflare Pages:** Create the `duewatch` project and set `API_ORIGIN` to the Render origin (https://duewatch-api.onrender.com). Deploy manually from `frontend` with the commands above.
 4. **Cloudflare Worker (`scheduler/`):** Deploy from `scheduler` with the command above; confirm `API_ORIGIN` in `scheduler/wrangler.toml` and set `SCHEDULER_SECRET` with `npx --yes wrangler@4.176.2 secret put SCHEDULER_SECRET`.
 5. **Verify:**

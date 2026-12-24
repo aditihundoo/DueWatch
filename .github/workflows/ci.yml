@@ -64,16 +64,32 @@ jobs:
     defaults:
       run:
         working-directory: backend
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: duewatch
+          POSTGRES_PASSWORD: duewatch_ci_password
+          POSTGRES_DB: duewatch_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U duewatch -d duewatch_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - name: Build backend Docker image
         run: docker build --tag duewatch-backend:ci .
-      - name: Start container on Render PORT with dummy environment values
+      - name: Start container on Render PORT with disposable Postgres
         run: >-
           docker run --detach --name duewatch-backend-ci
+          --add-host=host.docker.internal:host-gateway
           --env PORT=10000
           --env ENV=production
           --env SCHEDULER_SECRET=ci-dummy-scheduler-secret
+          --env DATABASE_URL=postgresql+psycopg://duewatch:duewatch_ci_password@host.docker.internal:5432/duewatch_test
           --publish 10000:10000
           duewatch-backend:ci
       - name: Smoke-test /api/v1/health

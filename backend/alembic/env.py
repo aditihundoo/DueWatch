@@ -2,12 +2,13 @@
 
 from logging.config import fileConfig
 
-from sqlalchemy import engine_from_config, pool
+from sqlalchemy import engine_from_config, pool, text
 
 from alembic import context
 from app.core.config import get_settings
+from app.db import models  # noqa: F401  (registers all tables on Base.metadata)
 from app.db.base import Base
-from app.db.session import _normalize_database_url
+from app.db.session import MIGRATION_ADVISORY_LOCK_KEY, _normalize_database_url
 
 config = context.config
 
@@ -46,6 +47,11 @@ def run_migrations_online() -> None:
     with connectable.connect() as connection:
         context.configure(connection=connection, target_metadata=target_metadata)
         with context.begin_transaction():
+            if connection.dialect.name == "postgresql":
+                connection.execute(
+                    text("SELECT pg_advisory_xact_lock(:key)"),
+                    {"key": MIGRATION_ADVISORY_LOCK_KEY},
+                )
             context.run_migrations()
 
 

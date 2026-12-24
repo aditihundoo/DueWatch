@@ -6,6 +6,11 @@ from sqlalchemy import Engine, create_engine, text
 
 from app.core.config import get_settings
 
+# Transaction-scoped advisory lock held while Alembic runs migrations. It works
+# through Neon's transaction-pooled connections and releases automatically on
+# commit or rollback, so two containers starting together cannot race.
+MIGRATION_ADVISORY_LOCK_KEY = 0x6475657761746368  # ASCII "duewatch"
+
 
 def _normalize_database_url(url: str) -> str:
     if url.startswith("postgres://"):
