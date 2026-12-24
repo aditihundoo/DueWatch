@@ -32,6 +32,10 @@ class Settings(BaseSettings):
     enable_test_auth: bool = False
     allowed_origins: str = Field(default="http://localhost:5173")
 
+    google_client_id: str = ""
+    google_client_secret: str = ""
+    google_redirect_uri: str = ""
+
     @property
     def allowed_origin_list(self) -> list[str]:
         return [origin.strip() for origin in self.allowed_origins.split(",") if origin.strip()]

@@ -15,6 +15,10 @@ def _reset_caches(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("ENV", "test")
     monkeypatch.setenv("SCHEDULER_SECRET", "test-scheduler-secret")
     monkeypatch.setenv("ENABLE_TEST_AUTH", "false")
+    monkeypatch.setenv("ALLOWED_ORIGINS", "http://localhost:5173")
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "")
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "")
+    monkeypatch.setenv("GOOGLE_REDIRECT_URI", "")
     get_settings.cache_clear()
     get_engine.cache_clear()
     yield

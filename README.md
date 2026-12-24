@@ -2,14 +2,17 @@
 
 Zero-cost deadline and application tracker with page-change monitoring.
 
-> **Status:** Phase 0 (Foundations) — local scaffold complete; auth, tracking, reminders, extraction, and monitoring come in Phases 1–5.
+> **Status:** Phase 1 (Accounts) — Google sign-in with server-side sessions is implemented; opportunity tracking, reminders, extraction, and monitoring come next.
 
-## Architecture (Phase 0)
+## Architecture
 
 - **`frontend/`** — React + TypeScript + Vite + Tailwind SPA hosted on Cloudflare Pages, with a same-origin Pages Function proxy at `functions/api/[[path]].ts` forwarding `/api/*` to the backend.
 - **`backend/`** — Python 3.12 + FastAPI + Pydantic v2 + SQLAlchemy 2 + Alembic (Dockerized on Render free tier).
   - `GET /api/v1/health` — liveness check (never touches Postgres, so Render health checks do not wake Neon).
   - `GET /api/v1/ready` — readiness check (`SELECT 1` against Postgres).
+  - `GET /api/v1/auth/google/start` / `GET /api/v1/auth/google/callback` — Google OAuth 2.0 + OIDC with PKCE (returns `503 google_oauth_not_configured` when Google env vars are blank).
+  - `GET /api/v1/me` — current signed-in profile (`401` when signed out).
+  - `POST /api/v1/auth/logout` — CSRF-protected session revocation.
   - `POST /api/v1/internal/tick` — authenticated internal batch endpoint (`X-Scheduler-Secret`, constant-time check). No-op zero-count response in Phase 0; Postgres job queue runner lands in Phase 2.
 - **`scheduler/`** — Cloudflare Worker with an hourly Cron Trigger (`5 * * * *` UTC) calling `POST /api/v1/internal/tick`. GitHub Actions runs **CI/CD only**.
 - **Database** — Neon Postgres (free tier, fixed 5-minute autosuspend).
@@ -24,5 +27,7 @@ docker compose up --build
 - Frontend: http://localhost:5173
 - Backend: http://localhost:8000/api/v1/health
 - Readiness (DB): http://localhost:8000/api/v1/ready
+
+Google sign-in is optional for local startup: leave `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `GOOGLE_REDIRECT_URI` blank to keep the app running with sign-in returning `503`, or set them in `.env` (with `http://localhost:5173/api/v1/auth/google/callback` registered in Google Cloud) to test the full flow. See [docs/runbook.md](docs/runbook.md#google-sign-in-phase-1).
 
 See [AGENTS.md](AGENTS.md), [docs/SPEC.md](docs/SPEC.md), [docs/LIMITS.md](docs/LIMITS.md), and [docs/runbook.md](docs/runbook.md).

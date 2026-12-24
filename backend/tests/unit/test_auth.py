@@ -1,0 +1,374 @@
+"""Unit tests for Google OAuth adapter, PKCE, flow cookies, CSRF and config errors."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import time
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from typing import Any
+from urllib.parse import parse_qs, urlparse
+
+import httpx
+import jwt
+import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
+from fastapi.testclient import TestClient
+
+from app.adapters.google_oauth import (
+    GOOGLE_AUTHORIZATION_ENDPOINT,
+    GOOGLE_CODE_EXCHANGE_ENDPOINT,
+    GoogleOAuthClient,
+    GoogleOAuthConfig,
+    GoogleTokenExchangeError,
+    GoogleTokenValidationError,
+)
+from app.core.config import Settings, get_settings
+from app.domain.auth import GoogleIdentity, constant_time_equals, hash_token, pkce_challenge
+from app.main import create_app
+from app.services.auth import (
+    OAUTH_FLOW_COOKIE,
+    OAUTH_FLOW_COOKIE_PATH,
+    OAUTH_FLOW_TTL,
+    AuthError,
+    create_login_flow,
+    decode_login_flow,
+    resolve_google_oauth_config,
+    verify_csrf,
+    verify_origin,
+)
+
+CLIENT_ID = "test-client-id.apps.googleusercontent.com"
+CLIENT_SECRET = "test-client-secret"
+REDIRECT_URI = "https://duewatch.test/api/v1/auth/google/callback"
+
+
+def _rsa_key_pair() -> tuple[Any, Any]:
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    return private_key, private_key.public_key()
+
+
+class _StaticJWKClient:
+    def __init__(self, public_key: Any) -> None:
+        self._public_key = public_key
+
+    def get_signing_key_from_jwt(self, token: str) -> Any:
+        assert token
+        return SimpleNamespace(key=self._public_key)
+
+
+def _config() -> GoogleOAuthConfig:
+    return GoogleOAuthConfig(
+        client_id=CLIENT_ID,
+        client_secret=CLIENT_SECRET,
+        redirect_uri=REDIRECT_URI,
+    )
+
+
+def _id_token(private_key: Any, **overrides: Any) -> str:
+    now = int(time.time())
+    claims: dict[str, Any] = {
+        "iss": "https://accounts.google.com",
+        "aud": CLIENT_ID,
+        "azp": CLIENT_ID,
+        "sub": "google-sub-123",
+        "email": "Student@Example.test",
+        "email_verified": True,
+        "name": "Ada Student",
+        "picture": "https://example.test/avatar.png",
+        "nonce": "nonce-123",
+        "iat": now - 5,
+        "exp": now + 3600,
+    }
+    claims.update(overrides)
+    return jwt.encode(claims, private_key, algorithm="RS256", headers={"kid": "test-key"})
+
+
+def test_pkce_challenge_matches_rfc7636_test_vector() -> None:
+    verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+    assert pkce_challenge(verifier) == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+
+
+def test_token_hashing_and_constant_time_compare() -> None:
+    assert hash_token("abc") == hashlib.sha256(b"abc").hexdigest()
+    assert constant_time_equals("same", "same")
+    assert not constant_time_equals("same", "different")
+
+
+def test_authorization_url_uses_redirect_uri_env_and_pkce() -> None:
+    adapter = GoogleOAuthClient(_config())
+    url = adapter.authorization_url(
+        state="state-value",
+        nonce="nonce-value",
+        code_challenge="challenge-value",
+    )
+    parsed = urlparse(url)
+    params = parse_qs(parsed.query)
+
+    assert f"{parsed.scheme}://{parsed.netloc}{parsed.path}" == GOOGLE_AUTHORIZATION_ENDPOINT
+    assert params["client_id"] == [CLIENT_ID]
+    assert params["redirect_uri"] == [REDIRECT_URI]
+    assert params["response_type"] == ["code"]
+    assert params["scope"] == ["openid email profile"]
+    assert params["state"] == ["state-value"]
+    assert params["nonce"] == ["nonce-value"]
+    assert params["code_challenge"] == ["challenge-value"]
+    assert params["code_challenge_method"] == ["S256"]
+
+
+def test_exchange_code_posts_pkce_verifier_and_returns_id_token() -> None:
+    captured: dict[str, Any] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["url"] = str(request.url)
+        captured["body"] = request.content.decode("utf-8")
+        return httpx.Response(200, json={"id_token": "id-token-value", "access_token": "ignored"})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        adapter = GoogleOAuthClient(_config(), http_client=client)
+        id_token = adapter.exchange_code(code="auth-code", code_verifier="verifier-123")
+
+    assert id_token == "id-token-value"
+    assert captured["url"] == GOOGLE_CODE_EXCHANGE_ENDPOINT
+    form = parse_qs(captured["body"])
+    assert form["code"] == ["auth-code"]
+    assert form["client_id"] == [CLIENT_ID]
+    assert form["client_secret"] == [CLIENT_SECRET]
+    assert form["redirect_uri"] == [REDIRECT_URI]
+    assert form["grant_type"] == ["authorization_code"]
+    assert form["code_verifier"] == ["verifier-123"]
+
+
+def test_exchange_code_error_does_not_leak_secret_or_code() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(400, json={"error": "invalid_grant"})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        adapter = GoogleOAuthClient(_config(), http_client=client)
+        with pytest.raises(GoogleTokenExchangeError) as exc_info:
+            adapter.exchange_code(code="secret-code", code_verifier="secret-verifier")
+
+    message = str(exc_info.value)
+    assert CLIENT_SECRET not in message
+    assert "secret-code" not in message
+    assert "secret-verifier" not in message
+
+
+def test_verify_id_token_returns_google_identity() -> None:
+    private_key, public_key = _rsa_key_pair()
+    adapter = GoogleOAuthClient(_config(), jwk_client=_StaticJWKClient(public_key))
+    token = _id_token(private_key)
+
+    identity = adapter.verify_id_token(token, nonce="nonce-123")
+
+    assert identity == GoogleIdentity(
+        subject="google-sub-123",
+        email="Student@Example.test",
+        display_name="Ada Student",
+        avatar_url="https://example.test/avatar.png",
+    )
+
+
+@pytest.mark.parametrize(
+    ("overrides", "match"),
+    [
+        ({"nonce": "different"}, "nonce"),
+        ({"aud": "wrong-client"}, None),
+        ({"iss": "https://evil.example"}, None),
+        ({"exp": int(time.time()) - 60}, None),
+        ({"email_verified": False}, "verified"),
+        ({"email": ""}, "email"),
+        ({"sub": ""}, "subject"),
+    ],
+)
+def test_verify_id_token_rejects_invalid_claims(
+    overrides: dict[str, Any], match: str | None
+) -> None:
+    private_key, public_key = _rsa_key_pair()
+    adapter = GoogleOAuthClient(_config(), jwk_client=_StaticJWKClient(public_key))
+    token = _id_token(private_key, **overrides)
+
+    with pytest.raises(GoogleTokenValidationError, match=match):
+        adapter.verify_id_token(token, nonce="nonce-123")
+
+
+def test_verify_id_token_rejects_wrong_signing_key() -> None:
+    private_key, _ = _rsa_key_pair()
+    _, other_public_key = _rsa_key_pair()
+    adapter = GoogleOAuthClient(_config(), jwk_client=_StaticJWKClient(other_public_key))
+    token = _id_token(private_key)
+
+    with pytest.raises(GoogleTokenValidationError):
+        adapter.verify_id_token(token, nonce="nonce-123")
+
+
+class _FakeAdapter:
+    def __init__(self, config: GoogleOAuthConfig) -> None:
+        self._config = config
+        self.seen_state: str | None = None
+
+    def authorization_url(self, *, state: str, nonce: str, code_challenge: str) -> str:
+        self.seen_state = state
+        return (
+            f"{GOOGLE_AUTHORIZATION_ENDPOINT}?state={state}&nonce={nonce}"
+            f"&code_challenge={code_challenge}&redirect_uri={self._config.redirect_uri}"
+        )
+
+
+def test_login_flow_cookie_round_trip_and_sig_checks() -> None:
+    config = _config()
+    adapter = _FakeAdapter(config)
+    flow = create_login_flow(config=config, adapter=adapter)
+    state = parse_qs(urlparse(flow.authorization_url).query)["state"][0]
+
+    payload = decode_login_flow(
+        flow.cookie_value,
+        state=state,
+        client_secret=config.client_secret,
+    )
+    assert payload.state == state
+    assert payload.nonce
+    assert 43 <= len(payload.code_verifier) <= 128
+
+    tampered_payload = flow.cookie_value[:-1] + ("A" if flow.cookie_value[-1] != "A" else "B")
+    with pytest.raises(AuthError) as exc_info:
+        decode_login_flow(tampered_payload, state=state, client_secret=config.client_secret)
+    assert exc_info.value.code == "invalid_oauth_state"
+
+    with pytest.raises(AuthError) as exc_info:
+        decode_login_flow(
+            flow.cookie_value, state="wrong-state", client_secret=config.client_secret
+        )
+    assert exc_info.value.code == "invalid_oauth_state"
+
+    with pytest.raises(AuthError) as exc_info:
+        decode_login_flow(flow.cookie_value, state=state, client_secret="wrong-secret")
+    assert exc_info.value.code == "invalid_oauth_state"
+
+
+def test_expired_login_flow_cookie_is_rejected() -> None:
+    config = _config()
+    flow = create_login_flow(config=config, adapter=_FakeAdapter(config))
+    state = parse_qs(urlparse(flow.authorization_url).query)["state"][0]
+
+    with pytest.raises(AuthError) as exc_info:
+        decode_login_flow(
+            flow.cookie_value,
+            state=state,
+            client_secret=config.client_secret,
+            now=datetime.now(UTC) + OAUTH_FLOW_TTL + timedelta(seconds=1),
+        )
+    assert exc_info.value.code == "invalid_oauth_state"
+
+
+def test_origin_and_csrf_validation() -> None:
+    verify_origin(
+        origin="http://localhost:5173",
+        sec_fetch_site=None,
+        allowed_origins=["http://localhost:5173"],
+    )
+    verify_origin(origin=None, sec_fetch_site="same-origin", allowed_origins=[])
+
+    for origin, sec_fetch_site in [
+        ("https://evil.example", None),
+        (None, "cross-site"),
+        (None, None),
+    ]:
+        with pytest.raises(AuthError) as exc_info:
+            verify_origin(
+                origin=origin,
+                sec_fetch_site=sec_fetch_site,
+                allowed_origins=["http://localhost:5173"],
+            )
+        assert exc_info.value.code == "invalid_origin"
+
+    token = "csrf-token-value"
+    verify_csrf(
+        csrf_cookie=token,
+        csrf_header=token,
+        expected_csrf_hash=hash_token(token),
+    )
+    for cookie, header in [
+        (None, token),
+        (token, None),
+        (token, "wrong"),
+        ("wrong", "wrong"),
+    ]:
+        with pytest.raises(AuthError) as exc_info:
+            verify_csrf(
+                csrf_cookie=cookie,
+                csrf_header=header,
+                expected_csrf_hash=hash_token(token),
+            )
+        assert exc_info.value.code == "csrf_failed"
+
+
+def test_google_config_validation_messages() -> None:
+    with pytest.raises(AuthError) as exc_info:
+        resolve_google_oauth_config(
+            Settings(
+                google_client_id="",
+                google_client_secret="",
+                google_redirect_uri="",
+            )
+        )
+    assert exc_info.value.status_code == 503
+    assert exc_info.value.code == "google_oauth_not_configured"
+    assert "GOOGLE_REDIRECT_URI" in exc_info.value.message
+
+    with pytest.raises(AuthError) as exc_info:
+        resolve_google_oauth_config(
+            Settings(
+                google_client_id="id",
+                google_client_secret="secret",
+                google_redirect_uri="not-a-url",
+            )
+        )
+    assert exc_info.value.code == "google_oauth_not_configured"
+
+
+def test_missing_google_credentials_do_not_break_app_or_health(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "")
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "")
+    monkeypatch.setenv("GOOGLE_REDIRECT_URI", "")
+    get_settings.cache_clear()
+    test_client = TestClient(create_app(), base_url="https://testserver")
+
+    health = test_client.get("/api/v1/health")
+    assert health.status_code == 200
+    assert health.json()["status"] == "ok"
+
+    start = test_client.get("/api/v1/auth/google/start")
+    assert start.status_code == 503
+    assert start.json() == {
+        "code": "google_oauth_not_configured",
+        "message": (
+            "Google sign-in is not configured on this server. Set GOOGLE_CLIENT_ID, "
+            "GOOGLE_CLIENT_SECRET, and GOOGLE_REDIRECT_URI."
+        ),
+        "details": None,
+    }
+
+    callback = test_client.get("/api/v1/auth/google/callback", params={"code": "x", "state": "y"})
+    assert callback.status_code == 503
+    assert callback.json()["code"] == "google_oauth_not_configured"
+
+    me = test_client.get("/api/v1/me")
+    assert me.status_code == 401
+    assert me.json()["code"] == "unauthorized"
+
+
+def test_login_flow_cookie_contains_signed_pkce_state() -> None:
+    config = _config()
+    flow = create_login_flow(config=config, adapter=_FakeAdapter(config))
+    state = parse_qs(urlparse(flow.authorization_url).query)["state"][0]
+    assert OAUTH_FLOW_COOKIE == "duewatch_oauth_flow"
+    assert OAUTH_FLOW_COOKIE_PATH == "/api/v1/auth/google"
+    assert state
+    raw_part = flow.cookie_value.split(".", 1)[0]
+    decoded = base64.urlsafe_b64decode(raw_part + "=" * (-len(raw_part) % 4))
+    assert b'"verifier"' in decoded
+    assert b'"nonce"' in decoded

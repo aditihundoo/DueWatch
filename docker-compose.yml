@@ -26,6 +26,9 @@ services:
       SCHEDULER_SECRET: ${SCHEDULER_SECRET:-local-dev-scheduler-secret}
       ENABLE_TEST_AUTH: "false"
       ALLOWED_ORIGINS: http://localhost:5173
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-http://localhost:5173/api/v1/auth/google/callback}
     ports:
       - "8000:8000"
     depends_on:

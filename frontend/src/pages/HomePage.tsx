@@ -1,4 +1,5 @@
 import { DEFAULT_APP_NAME } from "../lib/config";
+import { SessionCard } from "../features/auth/SessionCard";
 import { HealthStatusCard } from "../features/health/HealthStatusCard";
 
 export function HomePage() {
@@ -15,6 +16,8 @@ export function HomePage() {
         </p>
       </div>
 
+      <SessionCard />
+
       <HealthStatusCard />
 
       <section
@@ -25,13 +28,13 @@ export function HomePage() {
           id="phase-heading"
           className="text-sm font-semibold uppercase tracking-wide text-stone-600 dark:text-stone-400"
         >
-          Phase 0 — Foundations
+          Phase 1 — Accounts
         </h2>
         <p className="mt-2 text-sm text-stone-700 dark:text-stone-300">
-          This deployment verifies the Cloudflare Pages frontend, the same-origin{" "}
-          <code className="font-mono text-xs">/api/*</code> proxy, the database-free liveness check,
-          and the authenticated scheduler trigger. Sign-in and opportunity tracking start in Phase
-          1.
+          Google sign-in uses OAuth 2.0 with PKCE through the same-origin{" "}
+          <code className="font-mono text-xs">/api/*</code> proxy. Sessions are stored server-side
+          in Postgres with <code className="font-mono text-xs">HttpOnly</code> cookies and
+          CSRF-protected sign-out. Opportunity tracking follows in this phase.
         </p>
       </section>
     </div>

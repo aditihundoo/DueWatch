@@ -3,6 +3,7 @@
 from functools import lru_cache
 
 from sqlalchemy import Engine, create_engine, text
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import get_settings
 
@@ -30,6 +31,15 @@ def get_engine() -> Engine:
         pool_pre_ping=True,
         pool_size=2,
         max_overflow=3,
+    )
+
+
+def get_session_factory() -> sessionmaker[Session]:
+    """Create ORM sessions lazily; the engine is not connected until a query runs."""
+    return sessionmaker(
+        bind=get_engine(),
+        autoflush=False,
+        expire_on_commit=False,
     )
 
 

@@ -13,7 +13,7 @@ Operational notes for the free-tier deployment. Keep updated as phases ship.
 
 - **Cloudflare Pages:** Static SPA + `/api/*` reverse proxy (`frontend/functions/api/[[path]].ts`). `API_ORIGIN` is stored in the Pages project and points to the Render backend.
 - **Cloudflare Worker (`scheduler/`):** Hourly Cron Trigger (`5 * * * *` UTC) calling `POST ${API_ORIGIN}/api/v1/internal/tick`.
-- **Render (Free Docker Web Service):** FastAPI backend. Settings: Docker, root directory `backend`, region Singapore, Free plan, health check path `/api/v1/health`. Required env vars: `ENV=production`, `SCHEDULER_SECRET`, `DATABASE_URL` (must start with `postgresql+psycopg://`). Sleeps after 15 min idle (~1 min cold start).
+- **Render (Free Docker Web Service):** FastAPI backend. Settings: Docker, root directory `backend`, region Singapore, Free plan, health check path `/api/v1/health`. Required env vars: `ENV=production`, `SCHEDULER_SECRET`, `DATABASE_URL` (must start with `postgresql+psycopg://`), `ALLOWED_ORIGINS=https://duewatch-djm.pages.dev`. For Google sign-in: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI=https://duewatch-djm.pages.dev/api/v1/auth/google/callback`. Sleeps after 15 min idle (~1 min cold start).
 - **Neon Postgres (Free):** Primary database and persistent job queue. Auto-suspends after 5 min idle. Copy the connection string from Neon and use the `postgresql+psycopg://` prefix for `DATABASE_URL` on Render (the backend also normalizes `postgres://` and `postgresql://`, but Render should be configured with the required prefix).
 - **GitHub Actions:** CI/CD only — never app cron jobs. It runs backend lint/type checks/tests/audit (including Postgres integration tests), frontend lint/type/tests/build/e2e, scheduler checks, secret scan, and a Docker smoke test of `GET /api/v1/health` on Render's `PORT`.
 
@@ -32,6 +32,16 @@ Operational notes for the free-tier deployment. Keep updated as phases ship.
   uv run --locked alembic upgrade head
   ```
 - **Never downgrade Neon or production.** Downgrade/cross-user constraint integration tests run only against an explicit disposable `TEST_DATABASE_URL` whose database name contains `test`; they ignore `DATABASE_URL`.
+
+## Google Sign-In (Phase 1)
+
+- **Google Cloud Console:** Configure an OAuth consent screen (External, Testing mode — 100 test-user cap, scopes `openid email profile`) and an OAuth 2.0 Client ID of type **Web application**.
+- **Authorized JavaScript origins:** `http://localhost:5173` (local) and `https://duewatch-djm.pages.dev` (production).
+- **Authorized redirect URIs:** `http://localhost:5173/api/v1/auth/google/callback` (local) and `https://duewatch-djm.pages.dev/api/v1/auth/google/callback` (production). Keep `GOOGLE_REDIRECT_URI` identical to the registered browser-facing URL; traffic reaches the backend through the same-origin Pages/Vite `/api` proxy.
+- **Secrets:** Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `GOOGLE_REDIRECT_URI` in Render env vars and local `.env` only. Never commit them or print them in logs.
+- **Unconfigured behavior:** The backend still starts and `/api/v1/health` stays `200`; `GET /api/v1/auth/google/start` and `/callback` return `503` with `{ "code": "google_oauth_not_configured", ... }` until all three variables are set.
+- **Flow and cookies:** `GET /api/v1/auth/google/start` sets a signed, 10-minute `duewatch_oauth_flow` cookie (`HttpOnly`, `Secure`, `SameSite=Lax`, path `/api/v1/auth/google`) carrying state, nonce, and PKCE verifier; the callback exchanges the code, verifies the Google ID token (RS256 JWKS, issuer, audience, expiry, nonce, verified email), upserts the user without overwriting `time_zone`, and rotates the session. `duewatch_session` is `HttpOnly`, `Secure`, `SameSite=Lax` (30 days); `duewatch_csrf` is readable by the SPA for the `X-CSRF-Token` header. `POST /api/v1/auth/logout` requires an allowlisted `Origin` (or `Sec-Fetch-Site: same-origin`) plus a matching double-submit CSRF token and revokes only the current session. Auth rate limits are stored in Postgres `rate_limits`.
+- **Verify locally (after setting env vars):** `GET http://localhost:5173/api/v1/auth/google/start` redirects to Google; after consent, `/api/v1/me` returns the signed-in profile; sign out clears both cookies and `/api/v1/me` returns `401`.
 
 ## Render Cold Starts
 
@@ -68,11 +78,12 @@ The Worker's `API_ORIGIN` var is in `scheduler/wrangler.toml`; store `SCHEDULER_
 ## Deployment Checklist
 
 1. **Neon:** Create a free Postgres project (no card). Copy the connection string and prefix it with `postgresql+psycopg://` for Render's `DATABASE_URL`.
-2. **Render:** Create a Free Docker Web Service from the repository with root directory `backend`, region Singapore, health check path `/api/v1/health`, and env vars `ENV=production`, `SCHEDULER_SECRET`, `DATABASE_URL`. Each container start runs `alembic upgrade head` before Uvicorn (Free plan pre-deploy commands are paid-only).
+2. **Render:** Create a Free Docker Web Service from the repository with root directory `backend`, region Singapore, health check path `/api/v1/health`, and env vars `ENV=production`, `SCHEDULER_SECRET`, `DATABASE_URL`, `ALLOWED_ORIGINS=https://duewatch-djm.pages.dev`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI=https://duewatch-djm.pages.dev/api/v1/auth/google/callback`. Each container start runs `alembic upgrade head` before Uvicorn (Free plan pre-deploy commands are paid-only).
 3. **Cloudflare Pages:** Create the `duewatch` project and set `API_ORIGIN` to the Render origin (https://duewatch-api.onrender.com). Deploy manually from `frontend` with the commands above.
 4. **Cloudflare Worker (`scheduler/`):** Deploy from `scheduler` with the command above; confirm `API_ORIGIN` in `scheduler/wrangler.toml` and set `SCHEDULER_SECRET` with `npx --yes wrangler@4.176.2 secret put SCHEDULER_SECRET`.
 5. **Verify:**
    - `GET https://duewatch-djm.pages.dev/api/v1/health` → `200` (check Neon stays suspended).
    - `GET https://duewatch-djm.pages.dev/api/v1/ready` → `200` with `{"status":"ok","db":"ok"}`.
+   - `GET https://duewatch-djm.pages.dev/api/v1/me` → `401` signed out; `GET https://duewatch-djm.pages.dev/api/v1/auth/google/start` → `302` to Google when configured (or `503 google_oauth_not_configured` when variables are blank).
    - `POST https://duewatch-api.onrender.com/api/v1/internal/tick` without a secret → `401`; with the configured secret → `200` zero counts (Phase 0; job processing lands in Phase 2).
    - Confirm manual trigger of `duewatch-scheduler` succeeds.

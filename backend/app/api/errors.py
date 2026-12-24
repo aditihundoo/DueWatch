@@ -9,6 +9,8 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.services.auth import OAUTH_FLOW_COOKIE, OAUTH_FLOW_COOKIE_PATH, AuthError
+
 logger = logging.getLogger(__name__)
 
 
@@ -35,6 +37,24 @@ class AppError(Exception):
 
 
 def register_exception_handlers(app: FastAPI) -> None:
+    @app.exception_handler(AuthError)
+    async def handle_auth_error(request: Request, exc: AuthError) -> JSONResponse:
+        body = ErrorResponse(code=exc.code, message=exc.message, details=None)
+        response = JSONResponse(
+            status_code=exc.status_code,
+            content=body.model_dump(),
+            headers={"Cache-Control": "no-store"},
+        )
+        if request.url.path == "/api/v1/auth/google/callback":
+            response.delete_cookie(
+                key=OAUTH_FLOW_COOKIE,
+                path=OAUTH_FLOW_COOKIE_PATH,
+                secure=True,
+                httponly=True,
+                samesite="lax",
+            )
+        return response
+
     @app.exception_handler(AppError)
     async def handle_app_error(_request: Request, exc: AppError) -> JSONResponse:
         body = ErrorResponse(code=exc.code, message=exc.message, details=exc.details)
