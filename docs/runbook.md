@@ -44,6 +44,16 @@ Operational notes for the free-tier deployment. Keep updated as phases ship.
 - **Auth rate limits:** Stored in Postgres `rate_limits` keyed by a SHA-256 hash, never a raw IP. Behind the Pages proxy, set the same optional `PROXY_SHARED_SECRET` on Pages and Render: the Pages Function strips client-sent identity headers, then sends Cloudflare's `CF-Connecting-IP` in `X-Client-IP` with an HMAC-SHA256 `X-Client-IP-Signature` (`duewatch-proxy-client-ip-v1:<ip>`). The backend trusts that IP only if the signature verifies in constant time; otherwise, or when the secret is unset, it falls back to the direct peer host so the app still works without the proxy secret.
 - **Verify locally (after setting env vars):** `GET http://localhost:5173/api/v1/auth/google/start` redirects to Google; after consent, `/api/v1/me` returns the signed-in profile; sign out clears both cookies and `/api/v1/me` returns `401`.
 
+## Opportunity and Deadline API (Phase 1)
+
+- **Auth and ownership:** All `/api/v1/opportunities` and `/api/v1/deadlines` routes require a valid session cookie. Every query is scoped by the session user's `user_id`; another user's record returns `404` (`opportunity_not_found` or `deadline_not_found`). Request fields such as `user_id`, `id`, `opportunity_id` on deadline payloads, and `utc_instant` are rejected with `422 validation_error`.
+- **State-change protection:** `POST`, `PATCH`, and `DELETE` require an allowlisted `Origin` (or `Sec-Fetch-Site: same-origin`) and the double-submit `X-CSRF-Token` matching `duewatch_csrf`.
+- **Opportunities:** `GET /api/v1/opportunities` is cursor-paginated (`limit` 1–100, default 20; `cursor`; `include_archived=true` to include archived rows). `DELETE /api/v1/opportunities/{id}` archives by setting `archived_at` and is idempotent; it does not hard-delete. `PATCH` accepts `title`, `organisation`, `type`, `status`, `tags`, `notes`, and `source_url`.
+- **Deadlines:** `GET /api/v1/opportunities/{id}/deadlines` is cursor-paginated; `POST` creates and `PATCH /api/v1/deadlines/{id}` edits a deadline (`opens`, `early`, `final`, `documents`, `result`), and `DELETE` removes it. Inputs are length-limited and unknown fields are rejected.
+- **Deadline time rules:** Local fields are stored as supplied, with an optional naive `local_time` (UTC offsets are rejected). `utc_instant` is computed only when `local_year` and a valid IANA `time_zone` are present; otherwise it stays `null` and is never guessed. `state=confirmed` requires both plus a computable instant. Date-only deadlines use `00:00` in the source zone as the conservative cutoff. `Etc/GMT+12` is returned with `requires_time_zone_confirmation=true`.
+- **DST handling:** A local time skipped by a spring-forward transition returns `422 deadline_time_nonexistent`. A repeated fall-back local time returns `422 deadline_time_ambiguous` unless `time_disambiguation` is explicitly `earlier` or `later`; later edits that do not change the local date/time/zone preserve the chosen fold.
+- **Schema:** These endpoints use the existing `opportunities` and `deadlines` tables from `0001_initial_schema`; no new migration is required.
+
 ## Render Cold Starts
 
 - First request after 15 min idle takes ~30–60 seconds while the container starts.

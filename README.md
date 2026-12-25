@@ -2,7 +2,7 @@
 
 Zero-cost deadline and application tracker with page-change monitoring.
 
-> **Status:** Phase 1 (Accounts) — Google sign-in with server-side sessions is implemented; opportunity tracking, reminders, extraction, and monitoring come next.
+> **Status:** Phase 1 (Manual tracker) — Google sign-in with server-side sessions and user-scoped opportunity/deadline CRUD APIs are implemented; the tracker UI, dashboard, reminders, extraction, and monitoring come next.
 
 ## Architecture
 
@@ -13,6 +13,11 @@ Zero-cost deadline and application tracker with page-change monitoring.
   - `GET /api/v1/auth/google/start` / `GET /api/v1/auth/google/callback` — Google OAuth 2.0 + OIDC with PKCE (returns `503 google_oauth_not_configured` when Google env vars are blank).
   - `GET /api/v1/me` — current signed-in profile (`401` when signed out).
   - `POST /api/v1/auth/logout` — CSRF-protected session revocation.
+  - `GET`/`POST /api/v1/opportunities` — cursor-paginated opportunity list and creation.
+  - `GET`/`PATCH`/`DELETE /api/v1/opportunities/{id}` — fetch, edit, and archive an opportunity (`DELETE` sets `archived_at`).
+  - `GET`/`POST /api/v1/opportunities/{id}/deadlines` — cursor-paginated deadlines for an owned opportunity.
+  - `PATCH`/`DELETE /api/v1/deadlines/{id}` — edit or remove a deadline, with DST/IANA-zone validation and computed `utc_instant` only when the year and zone are known.
+  - All tracker routes require a session, scope every query to the signed-in user (other users' records return `404`), and reject client-supplied ownership fields. Mutations also require the same `Origin`/CSRF checks as logout.
   - `POST /api/v1/internal/tick` — authenticated internal batch endpoint (`X-Scheduler-Secret`, constant-time check). No-op zero-count response in Phase 0; Postgres job queue runner lands in Phase 2.
 - **`scheduler/`** — Cloudflare Worker with an hourly Cron Trigger (`5 * * * *` UTC) calling `POST /api/v1/internal/tick`. GitHub Actions runs **CI/CD only**.
 - **Database** — Neon Postgres (free tier, fixed 5-minute autosuspend).

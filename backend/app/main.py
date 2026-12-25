@@ -6,6 +6,7 @@ from app.api.errors import register_exception_handlers
 from app.api.v1.auth import router as auth_router
 from app.api.v1.health import router as health_router
 from app.api.v1.internal import router as internal_router
+from app.api.v1.tracker import router as tracker_router
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 
@@ -26,6 +27,7 @@ def create_app() -> FastAPI:
     app.include_router(health_router, prefix="/api/v1")
     app.include_router(internal_router, prefix="/api/v1")
     app.include_router(auth_router, prefix="/api/v1")
+    app.include_router(tracker_router, prefix="/api/v1")
     return app
 
 

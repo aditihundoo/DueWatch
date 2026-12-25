@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.services.auth import OAUTH_FLOW_COOKIE, OAUTH_FLOW_COOKIE_PATH, AuthError
+from app.services.opportunities import TrackerError
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +60,15 @@ def register_exception_handlers(app: FastAPI) -> None:
     async def handle_app_error(_request: Request, exc: AppError) -> JSONResponse:
         body = ErrorResponse(code=exc.code, message=exc.message, details=exc.details)
         return JSONResponse(status_code=exc.status_code, content=body.model_dump())
+
+    @app.exception_handler(TrackerError)
+    async def handle_tracker_error(_request: Request, exc: TrackerError) -> JSONResponse:
+        body = ErrorResponse(code=exc.code, message=exc.message, details=exc.details)
+        return JSONResponse(
+            status_code=exc.status_code,
+            content=body.model_dump(),
+            headers={"Cache-Control": "no-store"},
+        )
 
     @app.exception_handler(StarletteHTTPException)
     async def handle_http_exception(_request: Request, exc: StarletteHTTPException) -> JSONResponse:
