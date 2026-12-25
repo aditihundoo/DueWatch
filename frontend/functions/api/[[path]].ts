@@ -1,5 +1,6 @@
 export interface ProxyEnv {
   API_ORIGIN?: string;
+  PROXY_SHARED_SECRET?: string;
 }
 
 export interface PagesFunctionContext {
@@ -8,6 +9,10 @@ export interface PagesFunctionContext {
 }
 
 const UPSTREAM_TIMEOUT_MS = 70_000;
+const CLIENT_IP_HEADER = "x-client-ip";
+const CLIENT_IP_SIGNATURE_HEADER = "x-client-ip-signature";
+const CF_CONNECTING_IP_HEADER = "cf-connecting-ip";
+const CLIENT_IP_SIGNATURE_CONTEXT = "duewatch-proxy-client-ip-v1:";
 
 function jsonError(status: number, code: string, message: string): Response {
   return new Response(JSON.stringify({ code, message, details: null }), {
@@ -18,6 +23,25 @@ function jsonError(status: number, code: string, message: string): Response {
 
 export function stripCookieDomain(cookieHeader: string): string {
   return cookieHeader.replace(/;\s*Domain=[^;]+/gi, "");
+}
+
+export async function signProxyClientIp(clientIp: string, secret: string): Promise<string> {
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    "raw",
+    encoder.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const signature = await crypto.subtle.sign(
+    "HMAC",
+    key,
+    encoder.encode(`${CLIENT_IP_SIGNATURE_CONTEXT}${clientIp}`),
+  );
+  return Array.from(new Uint8Array(signature), (byte) => byte.toString(16).padStart(2, "0")).join(
+    "",
+  );
 }
 
 function getSetCookieValues(headers: Headers): string[] {
@@ -48,9 +72,24 @@ export async function onRequest(context: PagesFunctionContext): Promise<Response
   const targetUrl = new URL(`${incomingUrl.pathname}${incomingUrl.search}`, upstreamBase);
 
   const forwardHeaders = new Headers(request.headers);
+  // Never trust client-supplied proxy identity headers; only this function may
+  // set them after signing Cloudflare's CF-Connecting-IP with the shared secret.
+  forwardHeaders.delete(CLIENT_IP_HEADER);
+  forwardHeaders.delete(CLIENT_IP_SIGNATURE_HEADER);
+  forwardHeaders.delete(CF_CONNECTING_IP_HEADER);
   forwardHeaders.set("host", upstreamBase.host);
   forwardHeaders.set("x-forwarded-host", incomingUrl.host);
   forwardHeaders.set("x-forwarded-proto", incomingUrl.protocol.replace(":", ""));
+
+  const connectingIp = request.headers.get(CF_CONNECTING_IP_HEADER)?.trim();
+  const proxySecret = env.PROXY_SHARED_SECRET?.trim();
+  if (connectingIp && proxySecret) {
+    forwardHeaders.set(CLIENT_IP_HEADER, connectingIp);
+    forwardHeaders.set(
+      CLIENT_IP_SIGNATURE_HEADER,
+      await signProxyClientIp(connectingIp, proxySecret),
+    );
+  }
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);

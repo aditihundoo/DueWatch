@@ -6,6 +6,7 @@ import base64
 import binascii
 import hashlib
 import hmac
+import ipaddress
 import json
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -41,6 +42,9 @@ CSRF_COOKIE = "duewatch_csrf"
 CSRF_HEADER = "X-CSRF-Token"
 OAUTH_FLOW_COOKIE = "duewatch_oauth_flow"
 OAUTH_FLOW_COOKIE_PATH = "/api/v1/auth/google"
+PROXY_CLIENT_IP_HEADER = "X-Client-IP"
+PROXY_CLIENT_IP_SIGNATURE_HEADER = "X-Client-IP-Signature"
+PROXY_CLIENT_IP_SIGNATURE_CONTEXT = "duewatch-proxy-client-ip-v1:"
 
 SESSION_TTL = timedelta(days=30)
 OAUTH_FLOW_TTL = timedelta(minutes=10)
@@ -271,6 +275,45 @@ def create_login_flow(
         expires_at=current_time + OAUTH_FLOW_TTL,
     )
     return LoginFlow(authorization_url=authorization_url, cookie_value=cookie_value)
+
+
+def sign_proxy_client_ip(secret: str, client_ip: str) -> str:
+    """Return the hex HMAC-SHA256 signature expected from the Pages proxy."""
+    message = f"{PROXY_CLIENT_IP_SIGNATURE_CONTEXT}{client_ip}".encode()
+    return hmac.new(secret.encode("utf-8"), message, hashlib.sha256).hexdigest()
+
+
+def resolve_auth_client_identity(
+    *,
+    peer_host: str | None,
+    forwarded_client_ip: str | None,
+    forwarded_signature: str | None,
+    proxy_shared_secret: str,
+) -> str:
+    """Resolve the rate-limit client identity without trusting spoofable headers.
+
+    A ``X-Client-IP`` value is trusted only when ``PROXY_SHARED_SECRET`` is
+    configured and the accompanying HMAC signature verifies. Missing, malformed,
+    or unverified forwarded values fall back to the direct network peer host.
+    The returned identity is prefixed by source so proxy and peer values cannot
+    collide in the hashed rate-limit bucket key.
+    """
+    secret = proxy_shared_secret.strip()
+    if secret and forwarded_client_ip and forwarded_signature:
+        candidate = forwarded_client_ip.strip()
+        if candidate:
+            expected = sign_proxy_client_ip(secret, candidate)
+            provided = forwarded_signature.strip().lower()
+            if constant_time_equals(provided, expected):
+                try:
+                    parsed_ip = ipaddress.ip_address(candidate)
+                except ValueError:
+                    pass
+                else:
+                    return f"proxy:{parsed_ip.compressed}"
+
+    peer = (peer_host or "unknown").strip().lower()
+    return f"peer:{peer or 'unknown'}"
 
 
 def _hash_rate_limit_client(client_host: str | None) -> str:

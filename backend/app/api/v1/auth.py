@@ -22,6 +22,8 @@ from app.services.auth import (
     OAUTH_FLOW_COOKIE,
     OAUTH_FLOW_COOKIE_PATH,
     OAUTH_FLOW_TTL,
+    PROXY_CLIENT_IP_HEADER,
+    PROXY_CLIENT_IP_SIGNATURE_HEADER,
     SESSION_COOKIE,
     AuthContext,
     AuthError,
@@ -29,6 +31,7 @@ from app.services.auth import (
     complete_google_login,
     enforce_auth_rate_limit,
     get_auth_context,
+    resolve_auth_client_identity,
     resolve_google_oauth_config,
     revoke_session,
     start_google_login,
@@ -80,6 +83,16 @@ def require_auth(request: Request) -> AuthContext:
 
 def _client_host(request: Request) -> str | None:
     return request.client.host if request.client else None
+
+
+def _rate_limit_client(request: Request) -> str:
+    settings = get_settings()
+    return resolve_auth_client_identity(
+        peer_host=_client_host(request),
+        forwarded_client_ip=request.headers.get(PROXY_CLIENT_IP_HEADER),
+        forwarded_signature=request.headers.get(PROXY_CLIENT_IP_SIGNATURE_HEADER),
+        proxy_shared_secret=settings.proxy_shared_secret,
+    )
 
 
 def _clear_flow_cookie(response: Response) -> None:
@@ -142,7 +155,7 @@ def start_google_signin(
             db,
             config=config,
             adapter=adapter,
-            client_host=_client_host(request),
+            client_host=_rate_limit_client(request),
         )
     response = RedirectResponse(
         url=flow.authorization_url,
@@ -175,7 +188,7 @@ def google_signin_callback(
         enforce_auth_rate_limit(
             db,
             scope="oauth_callback",
-            client_host=_client_host(request),
+            client_host=_rate_limit_client(request),
             limit=AUTH_CALLBACK_RATE_LIMIT,
         )
         if error:

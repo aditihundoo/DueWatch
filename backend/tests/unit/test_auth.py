@@ -39,7 +39,9 @@ from app.services.auth import (
     AuthError,
     create_login_flow,
     decode_login_flow,
+    resolve_auth_client_identity,
     resolve_google_oauth_config,
+    sign_proxy_client_ip,
     verify_csrf,
     verify_origin,
 )
@@ -372,6 +374,68 @@ def test_logout_uses_configured_public_origin_when_backend_host_differs(
         )
         assert foreign.status_code == 403
         assert foreign.json()["code"] == "invalid_origin"
+
+
+def test_signed_proxy_client_ip_resolves_and_falls_back_safely() -> None:
+    secret = "test-proxy-secret"
+    signature = sign_proxy_client_ip(secret, "203.0.113.5")
+    assert signature == "13b4da1eac50b303f9b433410c6980e629e28f5f5e182ab8c5de2e6f13e8182b"
+
+    trusted = resolve_auth_client_identity(
+        peer_host="10.0.0.1",
+        forwarded_client_ip="203.0.113.5",
+        forwarded_signature=signature,
+        proxy_shared_secret=secret,
+    )
+    assert trusted == "proxy:203.0.113.5"
+
+    other_client = resolve_auth_client_identity(
+        peer_host="10.0.0.1",
+        forwarded_client_ip="203.0.113.6",
+        forwarded_signature=sign_proxy_client_ip(secret, "203.0.113.6"),
+        proxy_shared_secret=secret,
+    )
+    assert other_client == "proxy:203.0.113.6"
+    assert other_client != trusted
+
+    peer_identity = resolve_auth_client_identity(
+        peer_host="10.0.0.1",
+        forwarded_client_ip=None,
+        forwarded_signature=None,
+        proxy_shared_secret=secret,
+    )
+    assert peer_identity == "peer:10.0.0.1"
+
+    for forwarded_ip, forwarded_signature, configured_secret in [
+        ("203.0.113.5", None, secret),
+        (None, signature, secret),
+        ("203.0.113.5", "spoofed", secret),
+        ("203.0.113.6", signature, secret),
+        ("not-an-ip", sign_proxy_client_ip(secret, "not-an-ip"), secret),
+        ("203.0.113.5", signature, ""),
+        ("203.0.113.5", signature, "wrong-secret"),
+    ]:
+        assert (
+            resolve_auth_client_identity(
+                peer_host="10.0.0.1",
+                forwarded_client_ip=forwarded_ip,
+                forwarded_signature=forwarded_signature,
+                proxy_shared_secret=configured_secret,
+            )
+            == peer_identity
+        )
+
+
+def test_canonical_ipv6_proxy_identity_uses_signed_raw_value() -> None:
+    secret = "test-proxy-secret"
+    raw_ipv6 = "2001:0db8:0000:0000:0000:0000:0000:0001"
+    identity = resolve_auth_client_identity(
+        peer_host="10.0.0.1",
+        forwarded_client_ip=raw_ipv6,
+        forwarded_signature=sign_proxy_client_ip(secret, raw_ipv6),
+        proxy_shared_secret=secret,
+    )
+    assert identity == "proxy:2001:db8::1"
 
 
 def test_google_config_validation_messages() -> None:

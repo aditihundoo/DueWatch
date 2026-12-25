@@ -31,6 +31,10 @@ class Settings(BaseSettings):
 
     database_url: str = ""
     scheduler_secret: str = ""
+    # Shared secret with the Pages Function proxy for signing the end-client IP
+    # forwarded in X-Client-IP-Signature. Optional: when unset or blank, auth
+    # rate limits fall back to the direct peer host instead of trusting headers.
+    proxy_shared_secret: str = ""
     enable_test_auth: bool = False
     allowed_origins: str = Field(default="")
 

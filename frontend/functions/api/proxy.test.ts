@@ -1,7 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
-import { onRequest, stripCookieDomain } from "./[[path]]";
+import { onRequest, signProxyClientIp, stripCookieDomain } from "./[[path]]";
+
+const SIGNED_CLIENT_IP = "203.0.113.5";
+const PROXY_SECRET = "test-proxy-secret";
+const SIGNATURE = "13b4da1eac50b303f9b433410c6980e629e28f5f5e182ab8c5de2e6f13e8182b";
 
 describe("Pages API proxy", () => {
+  it("signs CF-Connecting-IP with the shared proxy secret", async () => {
+    await expect(signProxyClientIp(SIGNED_CLIENT_IP, PROXY_SECRET)).resolves.toBe(SIGNATURE);
+  });
+
   it("strips Domain attribute from Set-Cookie headers", () => {
     const cookie =
       "session=abc123; Domain=api.onrender.com; Path=/; HttpOnly; Secure; SameSite=Lax";
@@ -85,6 +93,61 @@ describe("Pages API proxy", () => {
     expect(forwardedHeaders.get("x-csrf-token")).toBe("csrf-token-value");
     expect(response.status).toBe(200);
 
+    fetchSpy.mockRestore();
+  });
+
+  it("strips client-supplied identity headers and forwards a signed Cloudflare client IP", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response(JSON.stringify({ status: "ok" }), { status: 200 }));
+
+    await onRequest({
+      request: new Request("https://duewatch-djm.pages.dev/api/v1/auth/google/start", {
+        method: "POST",
+        headers: {
+          "CF-Connecting-IP": SIGNED_CLIENT_IP,
+          "X-Client-IP": "198.51.100.99",
+          "X-Client-IP-Signature": "spoofed-signature",
+        },
+      }),
+      env: {
+        API_ORIGIN: "https://duewatch-api.onrender.com",
+        PROXY_SHARED_SECRET: PROXY_SECRET,
+      },
+    });
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const [, init] = fetchSpy.mock.calls[0] ?? [];
+    const forwardedHeaders = new Headers(init?.headers);
+    expect(forwardedHeaders.get("x-client-ip")).toBe(SIGNED_CLIENT_IP);
+    expect(forwardedHeaders.get("x-client-ip-signature")).toBe(SIGNATURE);
+    expect(forwardedHeaders.get("cf-connecting-ip")).toBeNull();
+    fetchSpy.mockRestore();
+  });
+
+  it("does not forward client identity headers when the shared secret is unset", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response(JSON.stringify({ status: "ok" }), { status: 200 }));
+
+    await onRequest({
+      request: new Request("https://duewatch-djm.pages.dev/api/v1/auth/google/start", {
+        method: "POST",
+        headers: {
+          "CF-Connecting-IP": SIGNED_CLIENT_IP,
+          "X-Client-IP": "198.51.100.99",
+          "X-Client-IP-Signature": SIGNATURE,
+        },
+      }),
+      env: { API_ORIGIN: "https://duewatch-api.onrender.com" },
+    });
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const [, init] = fetchSpy.mock.calls[0] ?? [];
+    const forwardedHeaders = new Headers(init?.headers);
+    expect(forwardedHeaders.get("x-client-ip")).toBeNull();
+    expect(forwardedHeaders.get("x-client-ip-signature")).toBeNull();
+    expect(forwardedHeaders.get("cf-connecting-ip")).toBeNull();
     fetchSpy.mockRestore();
   });
 });

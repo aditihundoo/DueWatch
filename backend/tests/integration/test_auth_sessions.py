@@ -33,7 +33,7 @@ from app.core.config import get_settings
 from app.db.session import _normalize_database_url, get_engine
 from app.domain.auth import GoogleIdentity, pkce_challenge
 from app.main import create_app
-from app.services.auth import AuthError, enforce_auth_rate_limit
+from app.services.auth import AuthError, enforce_auth_rate_limit, sign_proxy_client_ip
 
 pytestmark = pytest.mark.integration
 
@@ -592,3 +592,51 @@ def test_auth_rate_limit_persists_and_rejects_excess_attempts(
     assert rows[0]["count"] == 3
     assert "203.0.113.5" not in rows[0]["bucket_key"]
     assert rows[0]["bucket_key"].startswith("test_scope:")
+
+
+def test_auth_rate_limit_uses_signed_proxy_client_ip_and_falls_back(
+    auth_env: None, engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    secret = "integration-proxy-secret"
+    monkeypatch.setenv("PROXY_SHARED_SECRET", secret)
+    get_settings.cache_clear()
+
+    signed_a = {
+        "X-Client-IP": "203.0.113.5",
+        "X-Client-IP-Signature": sign_proxy_client_ip(secret, "203.0.113.5"),
+    }
+    signed_b = {
+        "X-Client-IP": "203.0.113.6",
+        "X-Client-IP-Signature": sign_proxy_client_ip(secret, "203.0.113.6"),
+    }
+    spoofed = {
+        "X-Client-IP": "198.51.100.99",
+        "X-Client-IP-Signature": "spoofed-signature",
+    }
+
+    with _client(FakeGoogleAdapter()) as client:
+        for headers in (signed_a, signed_b, spoofed, spoofed):
+            response = client.get(
+                "/api/v1/auth/google/start",
+                headers=headers,
+                follow_redirects=False,
+            )
+            assert response.status_code == 302
+
+    with engine.connect() as connection:
+        rows = (
+            connection.execute(
+                text(
+                    "SELECT bucket_key, count FROM rate_limits "
+                    "WHERE bucket_key LIKE 'oauth_start:%'"
+                )
+            )
+            .mappings()
+            .all()
+        )
+
+    assert len(rows) == 3
+    assert sorted(row["count"] for row in rows) == [1, 1, 2]
+    bucket_keys = " ".join(row["bucket_key"] for row in rows)
+    for leaked in ("203.0.113.5", "203.0.113.6", "198.51.100.99", secret, "testclient"):
+        assert leaked not in bucket_keys
