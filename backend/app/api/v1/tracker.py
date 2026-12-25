@@ -31,15 +31,22 @@ from app.services.auth import (
     verify_state_change,
 )
 from app.services.opportunities import (
+    DeadlineInput,
+    DocumentInput,
     TrackerError,
     archive_opportunity,
     create_deadline,
+    create_document,
     create_opportunity,
     delete_deadline,
+    delete_document,
+    get_dashboard,
     get_opportunity,
     list_deadlines,
+    list_documents,
     list_opportunities,
     update_deadline,
+    update_document,
     update_opportunity,
 )
 
@@ -59,6 +66,9 @@ DeadlineState = Literal["suggested", "confirmed"]
 
 MAX_TAGS = 25
 MAX_TAG_LENGTH = 50
+MAX_OPPORTUNITY_DEADLINES = 100
+MAX_OPPORTUNITY_DOCUMENTS = 200
+MAX_DOCUMENT_SORT_ORDER = 1_000_000
 
 
 @contextmanager
@@ -143,33 +153,6 @@ SourceUrlText = Annotated[str, Field(max_length=2_048)]
 TagList = Annotated[list[TagText], Field(max_length=MAX_TAGS)]
 
 
-class OpportunityCreate(_OpportunityPayload):
-    title: TitleText
-    organisation: OrganisationText | None = None
-    type: TypeText | None = None
-    status: OpportunityStatus = "interested"
-    tags: TagList = Field(default_factory=list)
-    notes: NotesText | None = None
-    source_url: SourceUrlText | None = None
-
-
-class OpportunityUpdate(_OpportunityPayload):
-    title: TitleText | None = None
-    organisation: OrganisationText | None = None
-    type: TypeText | None = None
-    status: OpportunityStatus | None = None
-    tags: TagList | None = None
-    notes: NotesText | None = None
-    source_url: SourceUrlText | None = None
-
-    @model_validator(mode="after")
-    def _reject_null_required_fields(self) -> OpportunityUpdate:
-        for field_name in ("title", "status", "tags"):
-            if field_name in self.model_fields_set and getattr(self, field_name) is None:
-                raise ValueError(f"{field_name} cannot be null.")
-        return self
-
-
 class _DeadlinePayload(_StrictRequest):
     time_disambiguation: TimeDisambiguation | None = None
 
@@ -188,6 +171,8 @@ class _DeadlinePayload(_StrictRequest):
 
 TimeZoneText = Annotated[str, Field(max_length=64)]
 SourceSnippetText = Annotated[str, Field(max_length=4_000)]
+DocumentName = Annotated[str, Field(min_length=1, max_length=300)]
+DocumentSortOrder = Annotated[int, Field(ge=0, le=MAX_DOCUMENT_SORT_ORDER)]
 
 
 class DeadlineCreate(_DeadlinePayload):
@@ -214,6 +199,70 @@ class DeadlineUpdate(_DeadlinePayload):
     @model_validator(mode="after")
     def _reject_null_required_fields(self) -> DeadlineUpdate:
         for field_name in ("kind", "local_month", "local_day", "state"):
+            if field_name in self.model_fields_set and getattr(self, field_name) is None:
+                raise ValueError(f"{field_name} cannot be null.")
+        return self
+
+
+class DocumentCreate(_StrictRequest):
+    name: DocumentName
+    required: bool = True
+    is_complete: bool = False
+    sort_order: DocumentSortOrder = 0
+    deadline_id: UUID | None = None
+
+
+class DocumentInlineCreate(_StrictRequest):
+    name: DocumentName
+    required: bool = True
+    is_complete: bool = False
+    sort_order: DocumentSortOrder = 0
+    deadline_index: int | None = Field(default=None, ge=0, le=MAX_OPPORTUNITY_DEADLINES - 1)
+
+
+class DocumentUpdate(_StrictRequest):
+    name: DocumentName | None = None
+    required: bool | None = None
+    is_complete: bool | None = None
+    sort_order: DocumentSortOrder | None = None
+    deadline_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def _reject_null_required_fields(self) -> DocumentUpdate:
+        for field_name in ("name", "required", "is_complete", "sort_order"):
+            if field_name in self.model_fields_set and getattr(self, field_name) is None:
+                raise ValueError(f"{field_name} cannot be null.")
+        return self
+
+
+class OpportunityCreate(_OpportunityPayload):
+    title: TitleText
+    organisation: OrganisationText | None = None
+    type: TypeText | None = None
+    status: OpportunityStatus = "interested"
+    tags: TagList = Field(default_factory=list)
+    notes: NotesText | None = None
+    source_url: SourceUrlText | None = None
+    deadlines: list[DeadlineCreate] = Field(
+        default_factory=list, max_length=MAX_OPPORTUNITY_DEADLINES
+    )
+    documents: list[DocumentInlineCreate] = Field(
+        default_factory=list, max_length=MAX_OPPORTUNITY_DOCUMENTS
+    )
+
+
+class OpportunityUpdate(_OpportunityPayload):
+    title: TitleText | None = None
+    organisation: OrganisationText | None = None
+    type: TypeText | None = None
+    status: OpportunityStatus | None = None
+    tags: TagList | None = None
+    notes: NotesText | None = None
+    source_url: SourceUrlText | None = None
+
+    @model_validator(mode="after")
+    def _reject_null_required_fields(self) -> OpportunityUpdate:
+        for field_name in ("title", "status", "tags"):
             if field_name in self.model_fields_set and getattr(self, field_name) is None:
                 raise ValueError(f"{field_name} cannot be null.")
         return self
@@ -268,8 +317,53 @@ class DeadlineListResponse(BaseModel):
     next_cursor: str | None = None
 
 
+class DocumentResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    opportunity_id: UUID
+    deadline_id: UUID | None
+    name: str
+    required: bool
+    is_complete: bool
+    sort_order: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class DocumentListResponse(BaseModel):
+    items: list[DocumentResponse]
+
+
+class DashboardItemResponse(OpportunityResponse):
+    deadlines: list[DeadlineResponse]
+
+
+class DashboardResponse(BaseModel):
+    items: list[DashboardItemResponse]
+    truncated: bool
+
+
 def _no_store(response: Response) -> None:
     response.headers["Cache-Control"] = "no-store"
+
+
+@router.get("/dashboard", response_model=DashboardResponse)
+def dashboard_endpoint(
+    response: Response,
+    auth: AuthDep,
+) -> DashboardResponse:
+    _no_store(response)
+    with _db_session() as db:
+        rows, truncated = get_dashboard(db, user_id=auth.user.id)
+        items = [
+            DashboardItemResponse(
+                **OpportunityResponse.model_validate(opportunity).model_dump(),
+                deadlines=[DeadlineResponse.model_validate(deadline) for deadline in deadlines],
+            )
+            for opportunity, deadlines in rows
+        ]
+        return DashboardResponse(items=items, truncated=truncated)
 
 
 @router.get("/opportunities", response_model=OpportunityListResponse)
@@ -317,6 +411,30 @@ def create_opportunity_endpoint(
             tags=payload.tags,
             notes=payload.notes,
             source_url=payload.source_url,
+            deadlines=[
+                DeadlineInput(
+                    kind=item.kind,
+                    local_year=item.local_year,
+                    local_month=item.local_month,
+                    local_day=item.local_day,
+                    local_time=item.local_time,
+                    time_zone=item.time_zone,
+                    state=item.state,
+                    source_snippet=item.source_snippet,
+                    time_disambiguation=item.time_disambiguation,
+                )
+                for item in payload.deadlines
+            ],
+            documents=[
+                DocumentInput(
+                    name=item.name,
+                    required=item.required,
+                    is_complete=item.is_complete,
+                    sort_order=item.sort_order,
+                    deadline_index=item.deadline_index,
+                )
+                for item in payload.documents
+            ],
         )
         return OpportunityResponse.model_validate(opportunity)
 
@@ -453,6 +571,82 @@ def delete_deadline_endpoint(
 ) -> Response:
     with _db_session() as db:
         delete_deadline(db, user_id=auth.user.id, deadline_id=deadline_id)
+    return Response(
+        status_code=status.HTTP_204_NO_CONTENT,
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.get(
+    "/opportunities/{opportunity_id}/documents",
+    response_model=DocumentListResponse,
+)
+def list_documents_endpoint(
+    opportunity_id: UUID,
+    response: Response,
+    auth: AuthDep,
+) -> DocumentListResponse:
+    _no_store(response)
+    with _db_session() as db:
+        items = list_documents(db, user_id=auth.user.id, opportunity_id=opportunity_id)
+        return DocumentListResponse(items=[DocumentResponse.model_validate(item) for item in items])
+
+
+@router.post(
+    "/opportunities/{opportunity_id}/documents",
+    response_model=DocumentResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_document_endpoint(
+    opportunity_id: UUID,
+    payload: DocumentCreate,
+    response: Response,
+    auth: MutationAuthDep,
+) -> DocumentResponse:
+    _no_store(response)
+    with _db_session() as db:
+        document = create_document(
+            db,
+            user_id=auth.user.id,
+            opportunity_id=opportunity_id,
+            name=payload.name,
+            required=payload.required,
+            is_complete=payload.is_complete,
+            sort_order=payload.sort_order,
+            deadline_id=payload.deadline_id,
+        )
+        return DocumentResponse.model_validate(document)
+
+
+@router.patch("/documents/{document_id}", response_model=DocumentResponse)
+def update_document_endpoint(
+    document_id: UUID,
+    payload: DocumentUpdate,
+    response: Response,
+    auth: MutationAuthDep,
+) -> DocumentResponse:
+    _no_store(response)
+    changes: dict[str, Any] = payload.model_dump(exclude_unset=True)
+    with _db_session() as db:
+        document = update_document(
+            db,
+            user_id=auth.user.id,
+            document_id=document_id,
+            changes=changes,
+        )
+        return DocumentResponse.model_validate(document)
+
+
+@router.delete(
+    "/documents/{document_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def delete_document_endpoint(
+    document_id: UUID,
+    auth: MutationAuthDep,
+) -> Response:
+    with _db_session() as db:
+        delete_document(db, user_id=auth.user.id, document_id=document_id)
     return Response(
         status_code=status.HTTP_204_NO_CONTENT,
         headers={"Cache-Control": "no-store"},

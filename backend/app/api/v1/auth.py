@@ -9,7 +9,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import RedirectResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session as ORMSession
 
 from app.adapters.google_oauth import GoogleOAuthClient
@@ -35,6 +35,7 @@ from app.services.auth import (
     resolve_google_oauth_config,
     revoke_session,
     start_google_login,
+    update_user_time_zone,
     verify_state_change,
 )
 
@@ -49,8 +50,30 @@ class MeResponse(BaseModel):
     time_zone: str | None = None
 
 
+class MeUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    time_zone: str = Field(min_length=1, max_length=64)
+
+
 class LogoutResponse(BaseModel):
     status: Literal["ok"]
+
+
+def _me_response(user: object) -> MeResponse:
+    return MeResponse.model_validate(user, from_attributes=True)
+
+
+def _verify_state_change(request: Request, auth: AuthContext) -> None:
+    settings = get_settings()
+    verify_state_change(
+        origin=request.headers.get("origin"),
+        sec_fetch_site=request.headers.get("sec-fetch-site"),
+        csrf_cookie=request.cookies.get(CSRF_COOKIE),
+        csrf_header=request.headers.get(CSRF_HEADER),
+        expected_csrf_hash=auth.session.csrf_token_hash,
+        allowed_origins=settings.allowed_origin_list,
+    )
 
 
 @contextmanager
@@ -223,13 +246,21 @@ def me(
     auth: Annotated[AuthContext, Depends(require_auth)],
 ) -> MeResponse:
     response.headers["Cache-Control"] = "no-store"
-    return MeResponse(
-        id=auth.user.id,
-        email=auth.user.email,
-        display_name=auth.user.display_name,
-        avatar_url=auth.user.avatar_url,
-        time_zone=auth.user.time_zone,
-    )
+    return _me_response(auth.user)
+
+
+@router.patch("/me", response_model=MeResponse)
+def update_me(
+    payload: MeUpdate,
+    request: Request,
+    response: Response,
+    auth: Annotated[AuthContext, Depends(require_auth)],
+) -> MeResponse:
+    _verify_state_change(request, auth)
+    with _db_session() as db:
+        user = update_user_time_zone(db, user_id=auth.user.id, time_zone=payload.time_zone)
+    response.headers["Cache-Control"] = "no-store"
+    return _me_response(user)
 
 
 @router.post("/auth/logout", response_model=LogoutResponse)
@@ -238,15 +269,7 @@ def logout(
     response: Response,
     auth: Annotated[AuthContext, Depends(require_auth)],
 ) -> LogoutResponse:
-    settings = get_settings()
-    verify_state_change(
-        origin=request.headers.get("origin"),
-        sec_fetch_site=request.headers.get("sec-fetch-site"),
-        csrf_cookie=request.cookies.get(CSRF_COOKIE),
-        csrf_header=request.headers.get(CSRF_HEADER),
-        expected_csrf_hash=auth.session.csrf_token_hash,
-        allowed_origins=settings.allowed_origin_list,
-    )
+    _verify_state_change(request, auth)
     with _db_session() as db:
         revoke_session(db, auth.session.id)
     response.headers["Cache-Control"] = "no-store"

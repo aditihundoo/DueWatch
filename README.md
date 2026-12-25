@@ -11,12 +11,14 @@ Zero-cost deadline and application tracker with page-change monitoring.
   - `GET /api/v1/health` — liveness check (never touches Postgres, so Render health checks do not wake Neon).
   - `GET /api/v1/ready` — readiness check (`SELECT 1` against Postgres).
   - `GET /api/v1/auth/google/start` / `GET /api/v1/auth/google/callback` — Google OAuth 2.0 + OIDC with PKCE (returns `503 google_oauth_not_configured` when Google env vars are blank).
-  - `GET /api/v1/me` — current signed-in profile (`401` when signed out).
-  - `POST /api/v1/auth/logout` — CSRF-protected session revocation.
-  - `GET`/`POST /api/v1/opportunities` — cursor-paginated opportunity list and creation.
-  - `GET`/`PATCH`/`DELETE /api/v1/opportunities/{id}` — fetch, edit, and archive an opportunity (`DELETE` sets `archived_at`).
-  - `GET`/`POST /api/v1/opportunities/{id}/deadlines` — cursor-paginated deadlines for an owned opportunity.
-  - `PATCH`/`DELETE /api/v1/deadlines/{id}` — edit or remove a deadline, with DST/IANA-zone validation and computed `utc_instant` only when the year and zone are known.
+  - `GET`/`PATCH /api/v1/me` - current signed-in profile and CSRF-protected time-zone update (validated IANA zone; `401` when signed out).
+  - `POST /api/v1/auth/logout` - CSRF-protected session revocation.
+  - `GET`/`POST /api/v1/opportunities` - cursor-paginated opportunity list and atomic creation (optional `deadlines` and `documents`, saved in one transaction).
+  - `GET /api/v1/dashboard` - active opportunities with their deadlines returned in one bounded query set (up to 200 opportunities, `truncated` flag).
+  - `GET`/`PATCH`/`DELETE /api/v1/opportunities/{id}` - fetch, edit, and archive an opportunity (`DELETE` sets `archived_at`).
+  - `GET`/`POST /api/v1/opportunities/{id}/deadlines` - cursor-paginated deadlines for an owned opportunity.
+  - `PATCH`/`DELETE /api/v1/deadlines/{id}` - edit or remove a deadline, with DST/IANA-zone validation and computed `utc_instant` only when the year and zone are known.
+  - `GET`/`POST /api/v1/opportunities/{id}/documents` and `PATCH`/`DELETE /api/v1/documents/{id}` - owner-scoped document checklist CRUD with optional deadline links.
   - All tracker routes require a session, scope every query to the signed-in user (other users' records return `404`), and reject client-supplied ownership fields. Mutations also require the same `Origin`/CSRF checks as logout.
   - `POST /api/v1/internal/tick` — authenticated internal batch endpoint (`X-Scheduler-Secret`, constant-time check). No-op zero-count response in Phase 0; Postgres job queue runner lands in Phase 2.
 - **`scheduler/`** — Cloudflare Worker with an hourly Cron Trigger (`5 * * * *` UTC) calling `POST /api/v1/internal/tick`. GitHub Actions runs **CI/CD only**.

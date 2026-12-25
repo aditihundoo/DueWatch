@@ -12,6 +12,9 @@ from app.api.v1.tracker import (
     DeadlineCreate,
     DeadlineResponse,
     DeadlineUpdate,
+    DocumentCreate,
+    DocumentInlineCreate,
+    DocumentUpdate,
     OpportunityCreate,
     OpportunityUpdate,
 )
@@ -219,3 +222,106 @@ def test_deadline_response_computed_flag_for_anywhere_on_earth() -> None:
     london = DeadlineResponse.model_validate({**values, "time_zone": "Europe/London"})
     assert aoe.requires_time_zone_confirmation is True
     assert london.requires_time_zone_confirmation is False
+
+
+def test_opportunity_create_accepts_nested_deadlines_and_documents() -> None:
+    payload = OpportunityCreate(
+        title="MSc",
+        deadlines=[
+            {
+                "kind": "final",
+                "local_year": 2031,
+                "local_month": 12,
+                "local_day": 27,
+                "time_zone": "Europe/London",
+                "state": "confirmed",
+            }
+        ],
+        documents=[
+            {
+                "name": "  Transcript  ",
+                "required": True,
+                "is_complete": False,
+                "sort_order": 1,
+                "deadline_index": 0,
+            }
+        ],
+    )
+    assert len(payload.deadlines) == 1
+    assert payload.deadlines[0].kind == "final"
+    assert payload.documents[0].name == "Transcript"
+    assert payload.documents[0].deadline_index == 0
+
+
+@pytest.mark.parametrize(
+    ("model", "payload"),
+    [
+        (DocumentCreate, {"name": "Transcript", "user_id": str(uuid4())}),
+        (DocumentCreate, {"name": "Transcript", "opportunity_id": str(uuid4())}),
+        (DocumentInlineCreate, {"name": "Transcript", "opportunity_id": str(uuid4())}),
+        (DocumentInlineCreate, {"name": "Transcript", "deadline_id": str(uuid4())}),
+        (DocumentUpdate, {"user_id": str(uuid4())}),
+        (DocumentUpdate, {"name": "Updated", "deadline_index": 0}),
+    ],
+)
+def test_document_schemas_reject_ownership_and_inline_fields(
+    model: type[DocumentCreate] | type[DocumentInlineCreate] | type[DocumentUpdate],
+    payload: dict[str, object],
+) -> None:
+    with pytest.raises(ValidationError) as exc_info:
+        model(**payload)  # type: ignore[arg-type]
+    assert exc_info.value.errors()[0]["type"] == "extra_forbidden"
+
+
+@pytest.mark.parametrize(
+    ("model", "payload"),
+    [
+        (DocumentCreate, {"name": ""}),
+        (DocumentCreate, {"name": "   "}),
+        (DocumentCreate, {"name": "x" * 301}),
+        (DocumentCreate, {"name": "Transcript", "sort_order": -1}),
+        (DocumentCreate, {"name": "Transcript", "sort_order": 1_000_001}),
+        (DocumentInlineCreate, {"name": "Transcript", "deadline_index": -1}),
+        (
+            DocumentInlineCreate,
+            {"name": "Transcript", "deadline_index": 100},
+        ),
+        (DocumentUpdate, {"name": ""}),
+        (DocumentUpdate, {"name": "   "}),
+        (DocumentUpdate, {"name": "x" * 301}),
+        (DocumentUpdate, {"sort_order": -1}),
+        (DocumentUpdate, {"sort_order": 1_000_001}),
+        (OpportunityCreate, {"title": "Valid", "deadlines": [{}] * 101}),
+        (OpportunityCreate, {"title": "Valid", "documents": [{"name": "x"}] * 201}),
+    ],
+)
+def test_document_and_nested_input_limits(
+    model: type[DocumentCreate]
+    | type[DocumentInlineCreate]
+    | type[DocumentUpdate]
+    | type[OpportunityCreate],
+    payload: dict[str, object],
+) -> None:
+    with pytest.raises(ValidationError):
+        model(**payload)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("payload", "match"),
+    [
+        ({"name": None}, "cannot be null"),
+        ({"required": None}, "cannot be null"),
+        ({"is_complete": None}, "cannot be null"),
+        ({"sort_order": None}, "cannot be null"),
+    ],
+)
+def test_document_update_rejects_null_required_fields(
+    payload: dict[str, object], match: str
+) -> None:
+    with pytest.raises(ValidationError, match=match):
+        DocumentUpdate(**payload)  # type: ignore[arg-type]
+
+
+def test_document_update_allows_clearing_deadline_link() -> None:
+    update = DocumentUpdate(deadline_id=None)
+    assert update.model_dump(exclude_unset=True) == {"deadline_id": None}

@@ -10,13 +10,14 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 from urllib.parse import parse_qs, urlparse
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.adapters.google_oauth import (
     GOOGLE_AUTHORIZATION_ENDPOINT,
@@ -506,3 +507,161 @@ def test_login_flow_cookie_contains_signed_pkce_state() -> None:
     decoded = base64.urlsafe_b64decode(raw_part + "=" * (-len(raw_part) % 4))
     assert b'"verifier"' in decoded
     assert b'"nonce"' in decoded
+
+
+class _FakeUserSession:
+    def __init__(self, user: Any, *, select_error: Exception | None = None) -> None:
+        self.user = user
+        self.select_error = select_error
+        self.commits = 0
+        self.rollbacks = 0
+        self.refreshed: list[Any] = []
+
+    def scalar(self, _statement: Any) -> Any:
+        if self.select_error is not None:
+            raise self.select_error
+        return self.user
+
+    def commit(self) -> None:
+        self.commits += 1
+
+    def rollback(self) -> None:
+        self.rollbacks += 1
+
+    def refresh(self, instance: Any) -> None:
+        self.refreshed.append(instance)
+
+
+def test_update_user_time_zone_validates_normalizes_and_persists() -> None:
+    from app.db.models import User
+    from app.services.auth import update_user_time_zone
+
+    user = User(
+        id=uuid4(),
+        google_sub="google-sub",
+        email="ada@example.test",
+        display_name="Ada",
+        time_zone=None,
+    )
+    session = _FakeUserSession(user)
+    updated = update_user_time_zone(
+        session,  # type: ignore[arg-type]
+        user_id=user.id,
+        time_zone="  Europe/London  ",
+    )
+    assert updated is user
+    assert user.time_zone == "Europe/London"
+    assert session.commits == 1
+    assert session.refreshed == [user]
+
+    for invalid in ("Mars/Olympus", "", "   ", "x" * 65):
+        with pytest.raises(AuthError) as exc_info:
+            update_user_time_zone(
+                _FakeUserSession(user),  # type: ignore[arg-type]
+                user_id=user.id,
+                time_zone=invalid,
+            )
+        assert exc_info.value.status_code == 422
+        assert exc_info.value.code == "invalid_time_zone"
+
+    with pytest.raises(AuthError) as exc_info:
+        update_user_time_zone(
+            _FakeUserSession(None),  # type: ignore[arg-type]
+            user_id=user.id,
+            time_zone="UTC",
+        )
+    assert exc_info.value.status_code == 401
+    assert exc_info.value.code == "unauthorized"
+
+    failing = _FakeUserSession(user, select_error=SQLAlchemyError("boom"))
+    with pytest.raises(AuthError) as exc_info:
+        update_user_time_zone(
+            failing,  # type: ignore[arg-type]
+            user_id=user.id,
+            time_zone="UTC",
+        )
+    assert exc_info.value.status_code == 503
+    assert exc_info.value.code == "account_unavailable"
+    assert failing.rollbacks == 1
+
+
+def test_patch_me_requires_csrf_and_updates_time_zone(monkeypatch: pytest.MonkeyPatch) -> None:
+    csrf_token = "csrf-token-value"
+    user_id = uuid4()
+
+    class _User:
+        id = user_id
+        email = "ada@example.test"
+        display_name = "Ada"
+        avatar_url = None
+        time_zone = "UTC"
+
+    user = _User()
+    monkeypatch.setattr(
+        auth_api,
+        "get_settings",
+        lambda: Settings(
+            allowed_origins="https://duewatch-djm.pages.dev",
+            google_redirect_uri="https://duewatch-djm.pages.dev/api/v1/auth/google/callback",
+        ),
+    )
+    monkeypatch.setattr(auth_api, "_db_session", lambda: nullcontext(object()))
+    calls: list[dict[str, Any]] = []
+
+    def _fake_update(db: Any, *, user_id: UUID, time_zone: str) -> Any:
+        calls.append({"user_id": user_id, "time_zone": time_zone})
+        user.time_zone = time_zone
+        return user
+
+    monkeypatch.setattr(auth_api, "update_user_time_zone", _fake_update)
+
+    app = create_app()
+    app.dependency_overrides[auth_api.require_auth] = lambda: SimpleNamespace(
+        user=user,
+        session=SimpleNamespace(id=uuid4(), csrf_token_hash=hash_token(csrf_token)),
+    )
+    headers = {
+        "Origin": "https://duewatch-djm.pages.dev",
+        CSRF_HEADER: csrf_token,
+        "Cookie": f"{CSRF_COOKIE}={csrf_token}",
+    }
+    with TestClient(app, base_url="https://duewatch-api.onrender.com") as test_client:
+        missing_origin = test_client.patch(
+            "/api/v1/me",
+            headers={CSRF_HEADER: csrf_token, "Cookie": f"{CSRF_COOKIE}={csrf_token}"},
+            json={"time_zone": "Europe/London"},
+        )
+        assert missing_origin.status_code == 403
+        assert missing_origin.json()["code"] == "invalid_origin"
+
+        bad_csrf = test_client.patch(
+            "/api/v1/me",
+            headers={
+                "Origin": "https://duewatch-djm.pages.dev",
+                CSRF_HEADER: "wrong-token",
+                "Cookie": f"{CSRF_COOKIE}={csrf_token}",
+            },
+            json={"time_zone": "Europe/London"},
+        )
+        assert bad_csrf.status_code == 403
+        assert bad_csrf.json()["code"] == "csrf_failed"
+
+        unknown_field = test_client.patch(
+            "/api/v1/me",
+            headers=headers,
+            json={"time_zone": "Europe/London", "email": "evil@example.test"},
+        )
+        assert unknown_field.status_code == 422
+        assert unknown_field.json()["code"] == "validation_error"
+
+        blank = test_client.patch("/api/v1/me", headers=headers, json={"time_zone": "   "})
+        assert blank.status_code == 422
+        assert blank.json()["code"] == "validation_error"
+
+        updated = test_client.patch(
+            "/api/v1/me", headers=headers, json={"time_zone": "Europe/London"}
+        )
+        assert updated.status_code == 200
+        assert updated.headers["cache-control"] == "no-store"
+        assert updated.json()["time_zone"] == "Europe/London"
+        assert calls == [{"user_id": user_id, "time_zone": "Europe/London"}]

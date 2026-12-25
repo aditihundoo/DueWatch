@@ -859,3 +859,508 @@ def test_tracker_list_query_validation(auth_env: None) -> None:
             422,
             "validation_error",
         )
+
+
+def test_patch_me_time_zone_persists_per_user_and_validates(auth_env: None, engine: Engine) -> None:
+    adapter_a = FakeGoogleAdapter()
+    adapter_b = FakeGoogleAdapter(
+        GoogleIdentity(
+            subject="google-sub-grace",
+            email="grace@example.test",
+            display_name="Grace Student",
+            avatar_url=None,
+        )
+    )
+    with _client(adapter_a) as client_a, _client(adapter_b) as client_b:
+        _login(client_a, adapter_a)
+        _login(client_b, adapter_b)
+        me_a = client_a.get("/api/v1/me").json()
+        me_b = client_b.get("/api/v1/me").json()
+        assert me_a["time_zone"] is None
+        assert me_b["time_zone"] is None
+
+        csrf_a = client_a.cookies.get("duewatch_csrf")
+        assert csrf_a
+        missing_origin = client_a.patch(
+            "/api/v1/me",
+            headers={"X-CSRF-Token": csrf_a},
+            json={"time_zone": "Europe/London"},
+        )
+        _assert_error(missing_origin, 403, "invalid_origin")
+        missing_csrf = client_a.patch(
+            "/api/v1/me",
+            headers={"Origin": ALLOWED_ORIGIN},
+            json={"time_zone": "Europe/London"},
+        )
+        _assert_error(missing_csrf, 403, "csrf_failed")
+        unknown_field = client_a.patch(
+            "/api/v1/me",
+            headers=_mutation_headers(client_a),
+            json={"time_zone": "Europe/London", "email": "evil@example.test"},
+        )
+        _assert_error(unknown_field, 422, "validation_error")
+        blank_zone = client_a.patch(
+            "/api/v1/me",
+            headers=_mutation_headers(client_a),
+            json={"time_zone": "   "},
+        )
+        _assert_error(blank_zone, 422, "validation_error")
+        invalid_zone = client_a.patch(
+            "/api/v1/me",
+            headers=_mutation_headers(client_a),
+            json={"time_zone": "Mars/Olympus"},
+        )
+        _assert_error(invalid_zone, 422, "invalid_time_zone")
+        assert client_a.get("/api/v1/me").json()["time_zone"] is None
+
+        updated_a = client_a.patch(
+            "/api/v1/me",
+            headers=_mutation_headers(client_a),
+            json={"time_zone": "  Europe/London  "},
+        )
+        assert updated_a.status_code == 200
+        assert updated_a.headers["cache-control"] == "no-store"
+        assert updated_a.json()["time_zone"] == "Europe/London"
+        assert updated_a.json()["id"] == me_a["id"]
+
+        updated_b = client_b.patch(
+            "/api/v1/me",
+            headers=_mutation_headers(client_b),
+            json={"time_zone": "America/New_York"},
+        )
+        assert updated_b.status_code == 200
+        assert updated_b.json()["time_zone"] == "America/New_York"
+        assert client_a.get("/api/v1/me").json()["time_zone"] == "Europe/London"
+
+    with engine.connect() as connection:
+        rows = connection.execute(text("SELECT id, time_zone FROM users")).mappings().all()
+    zones = {str(row["id"]): row["time_zone"] for row in rows}
+    assert zones == {
+        me_a["id"]: "Europe/London",
+        me_b["id"]: "America/New_York",
+    }
+
+
+def test_atomic_opportunity_create_with_deadlines_and_documents_and_dashboard(
+    auth_env: None, engine: Engine
+) -> None:
+    adapter = FakeGoogleAdapter()
+    with _client(adapter) as client:
+        _login(client, adapter)
+        headers = _mutation_headers(client)
+        created = client.post(
+            "/api/v1/opportunities",
+            headers=headers,
+            json={
+                "title": "MSc Data Science",
+                "deadlines": [
+                    {
+                        "kind": "final",
+                        "local_year": 2031,
+                        "local_month": 12,
+                        "local_day": 27,
+                        "time_zone": "Europe/London",
+                        "state": "confirmed",
+                        "source_snippet": "Apply by 27 December",
+                    },
+                    {
+                        "kind": "documents",
+                        "local_year": 2031,
+                        "local_month": 12,
+                        "local_day": 1,
+                        "time_zone": "Etc/GMT+12",
+                        "state": "confirmed",
+                    },
+                ],
+                "documents": [
+                    {"name": "Transcript", "deadline_index": 0, "sort_order": 2},
+                    {"name": "CV", "sort_order": 1},
+                ],
+            },
+        )
+        assert created.status_code == 201
+        opportunity_id = created.json()["id"]
+
+        documents = client.get(f"/api/v1/opportunities/{opportunity_id}/documents")
+        assert documents.status_code == 200
+        assert documents.headers["cache-control"] == "no-store"
+        items = documents.json()["items"]
+        assert [item["name"] for item in items] == ["CV", "Transcript"]
+        assert items[0]["deadline_id"] is None
+        assert items[0]["required"] is True
+        assert items[0]["is_complete"] is False
+        assert items[1]["sort_order"] == 2
+        assert items[1]["deadline_id"] is not None
+
+        dashboard = client.get("/api/v1/dashboard")
+        assert dashboard.status_code == 200
+        assert dashboard.headers["cache-control"] == "no-store"
+        body = dashboard.json()
+        assert body["truncated"] is False
+        assert len(body["items"]) == 1
+        item = body["items"][0]
+        assert item["id"] == opportunity_id
+        assert item["title"] == "MSc Data Science"
+        assert [deadline["kind"] for deadline in item["deadlines"]] == ["documents", "final"]
+        assert item["deadlines"][0]["requires_time_zone_confirmation"] is True
+        assert item["deadlines"][1]["requires_time_zone_confirmation"] is False
+        assert items[1]["deadline_id"] == item["deadlines"][1]["id"]
+
+        assert (
+            client.delete(f"/api/v1/opportunities/{opportunity_id}", headers=headers).status_code
+            == 200
+        )
+        assert client.get("/api/v1/dashboard").json() == {"items": [], "truncated": False}
+
+    with engine.connect() as connection:
+        assert connection.execute(text("SELECT count(*) FROM opportunities")).scalar_one() == 1
+        assert connection.execute(text("SELECT count(*) FROM deadlines")).scalar_one() == 2
+        assert connection.execute(text("SELECT count(*) FROM documents")).scalar_one() == 2
+        linked_deadline = connection.execute(
+            text(
+                "SELECT d.kind FROM documents doc JOIN deadlines d ON d.id = doc.deadline_id "
+                "WHERE doc.name = 'Transcript'"
+            )
+        ).scalar_one()
+    assert linked_deadline == "final"
+
+
+def test_atomic_opportunity_create_rolls_back_on_invalid_nested_payload(
+    auth_env: None, engine: Engine
+) -> None:
+    adapter = FakeGoogleAdapter()
+    with _client(adapter) as client:
+        _login(client, adapter)
+        headers = _mutation_headers(client)
+        invalid_deadline = client.post(
+            "/api/v1/opportunities",
+            headers=headers,
+            json={
+                "title": "Should not persist",
+                "deadlines": [
+                    {
+                        "kind": "early",
+                        "local_year": 2031,
+                        "local_month": 12,
+                        "local_day": 1,
+                        "time_zone": "Europe/London",
+                        "state": "confirmed",
+                    },
+                    {
+                        "kind": "final",
+                        "local_year": 2024,
+                        "local_month": 3,
+                        "local_day": 10,
+                        "local_time": "02:30:00",
+                        "time_zone": "America/New_York",
+                        "state": "confirmed",
+                    },
+                ],
+                "documents": [{"name": "Transcript"}],
+            },
+        )
+        _assert_error(invalid_deadline, 422, "deadline_time_nonexistent")
+
+        bad_index = client.post(
+            "/api/v1/opportunities",
+            headers=headers,
+            json={
+                "title": "Also should not persist",
+                "deadlines": [
+                    {
+                        "kind": "final",
+                        "local_year": 2031,
+                        "local_month": 12,
+                        "local_day": 27,
+                        "time_zone": "Europe/London",
+                        "state": "confirmed",
+                    }
+                ],
+                "documents": [{"name": "Transcript", "deadline_index": 3}],
+            },
+        )
+        _assert_error(bad_index, 422, "invalid_deadline_index")
+
+        bad_zone = client.post(
+            "/api/v1/opportunities",
+            headers=headers,
+            json={
+                "title": "Still should not persist",
+                "deadlines": [
+                    {
+                        "kind": "final",
+                        "local_year": 2031,
+                        "local_month": 12,
+                        "local_day": 27,
+                        "time_zone": "Mars/Olympus",
+                    }
+                ],
+            },
+        )
+        _assert_error(bad_zone, 422, "invalid_time_zone")
+        assert client.get("/api/v1/opportunities").json()["items"] == []
+        assert client.get("/api/v1/dashboard").json()["items"] == []
+
+    with engine.connect() as connection:
+        assert connection.execute(text("SELECT count(*) FROM opportunities")).scalar_one() == 0
+        assert connection.execute(text("SELECT count(*) FROM deadlines")).scalar_one() == 0
+        assert connection.execute(text("SELECT count(*) FROM documents")).scalar_one() == 0
+
+
+def test_dashboard_scopes_users_excludes_archived_and_caps_truncation(
+    auth_env: None, engine: Engine
+) -> None:
+    adapter_a = FakeGoogleAdapter()
+    adapter_b = FakeGoogleAdapter(
+        GoogleIdentity(
+            subject="google-sub-grace",
+            email="grace@example.test",
+            display_name="Grace Student",
+            avatar_url=None,
+        )
+    )
+    with _client(adapter_a) as client_a, _client(adapter_b) as client_b:
+        _login(client_a, adapter_a)
+        _login(client_b, adapter_b)
+        me_a = client_a.get("/api/v1/me").json()
+        headers_a = _mutation_headers(client_a)
+        headers_b = _mutation_headers(client_b)
+
+        archived = client_a.post(
+            "/api/v1/opportunities", headers=headers_a, json={"title": "Archived"}
+        )
+        assert archived.status_code == 201
+        archived_id = archived.json()["id"]
+        assert (
+            client_a.delete(f"/api/v1/opportunities/{archived_id}", headers=headers_a).status_code
+            == 200
+        )
+        grace = client_b.post("/api/v1/opportunities", headers=headers_b, json={"title": "Grace's"})
+        assert grace.status_code == 201
+
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO opportunities (user_id, title, status) "
+                    "SELECT CAST(:user_id AS uuid), 'Bulk ' || n, 'interested' "
+                    "FROM generate_series(1, 201) AS n"
+                ),
+                {"user_id": me_a["id"]},
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO deadlines "
+                    "(user_id, opportunity_id, kind, local_month, local_day, state) "
+                    "VALUES ("
+                    "CAST(:user_id AS uuid), CAST(:opportunity_id AS uuid), "
+                    "'final', 12, 27, 'suggested')"
+                ),
+                {"user_id": me_a["id"], "opportunity_id": archived_id},
+            )
+
+        dashboard_a = client_a.get("/api/v1/dashboard")
+        assert dashboard_a.status_code == 200
+        body_a = dashboard_a.json()
+        assert body_a["truncated"] is True
+        assert len(body_a["items"]) == 200
+        titles_a = {item["title"] for item in body_a["items"]}
+        assert "Archived" not in titles_a
+        assert "Grace's" not in titles_a
+        assert all(item["deadlines"] == [] for item in body_a["items"])
+
+        dashboard_b = client_b.get("/api/v1/dashboard")
+        assert dashboard_b.status_code == 200
+        body_b = dashboard_b.json()
+        assert body_b["truncated"] is False
+        assert [item["title"] for item in body_b["items"]] == ["Grace's"]
+
+    with engine.connect() as connection:
+        assert connection.execute(text("SELECT count(*) FROM opportunities")).scalar_one() == 203
+
+
+def test_documents_crud_cross_user_deadline_link_and_csrf(auth_env: None, engine: Engine) -> None:
+    adapter_a = FakeGoogleAdapter()
+    adapter_b = FakeGoogleAdapter(
+        GoogleIdentity(
+            subject="google-sub-grace",
+            email="grace@example.test",
+            display_name="Grace Student",
+            avatar_url=None,
+        )
+    )
+    with _client(adapter_a) as client_a, _client(adapter_b) as client_b:
+        _login(client_a, adapter_a)
+        _login(client_b, adapter_b)
+        me_a = client_a.get("/api/v1/me").json()
+        headers_a = _mutation_headers(client_a)
+        headers_b = _mutation_headers(client_b)
+
+        opportunity = client_a.post(
+            "/api/v1/opportunities",
+            headers=headers_a,
+            json={
+                "title": "Ada's Programme",
+                "deadlines": [
+                    {
+                        "kind": "documents",
+                        "local_year": 2031,
+                        "local_month": 12,
+                        "local_day": 1,
+                        "time_zone": "Europe/London",
+                        "state": "confirmed",
+                    }
+                ],
+            },
+        )
+        assert opportunity.status_code == 201
+        opportunity_id = opportunity.json()["id"]
+        deadline_id = client_a.get(f"/api/v1/opportunities/{opportunity_id}/deadlines").json()[
+            "items"
+        ][0]["id"]
+
+        other_opportunity = client_a.post(
+            "/api/v1/opportunities",
+            headers=headers_a,
+            json={
+                "title": "Ada's Second Programme",
+                "deadlines": [
+                    {
+                        "kind": "final",
+                        "local_year": 2032,
+                        "local_month": 1,
+                        "local_day": 15,
+                        "time_zone": "Europe/London",
+                        "state": "confirmed",
+                    }
+                ],
+            },
+        )
+        assert other_opportunity.status_code == 201
+        other_deadline_id = client_a.get(
+            f"/api/v1/opportunities/{other_opportunity.json()['id']}/deadlines"
+        ).json()["items"][0]["id"]
+
+        documents_url = f"/api/v1/opportunities/{opportunity_id}/documents"
+        created = client_a.post(
+            documents_url,
+            headers=headers_a,
+            json={
+                "name": "  Transcript  ",
+                "deadline_id": deadline_id,
+                "sort_order": 3,
+            },
+        )
+        assert created.status_code == 201
+        assert created.headers["cache-control"] == "no-store"
+        document = created.json()
+        document_id = document["id"]
+        assert document["name"] == "Transcript"
+        assert document["required"] is True
+        assert document["is_complete"] is False
+        assert document["sort_order"] == 3
+        assert document["deadline_id"] == deadline_id
+
+        _assert_error(
+            client_a.post(
+                documents_url,
+                headers=headers_a,
+                json={"name": "Borrowed Deadline", "deadline_id": other_deadline_id},
+            ),
+            404,
+            "deadline_not_found",
+        )
+        _assert_error(
+            client_a.post(
+                documents_url,
+                headers=headers_a,
+                json={"name": "Injected", "user_id": "someone"},
+            ),
+            422,
+            "validation_error",
+        )
+
+        second = client_a.post(
+            documents_url,
+            headers=headers_a,
+            json={"name": "CV", "required": False, "is_complete": True, "sort_order": 1},
+        )
+        assert second.status_code == 201
+        assert [item["name"] for item in client_a.get(documents_url).json()["items"]] == [
+            "CV",
+            "Transcript",
+        ]
+
+        missing_csrf = client_a.patch(
+            f"/api/v1/documents/{document_id}",
+            headers={"Origin": ALLOWED_ORIGIN},
+            json={"is_complete": True},
+        )
+        _assert_error(missing_csrf, 403, "csrf_failed")
+        invalid_update = client_a.patch(
+            f"/api/v1/documents/{document_id}",
+            headers=headers_a,
+            json={"sort_order": -1},
+        )
+        _assert_error(invalid_update, 422, "validation_error")
+        null_required = client_a.patch(
+            f"/api/v1/documents/{document_id}",
+            headers=headers_a,
+            json={"required": None},
+        )
+        _assert_error(null_required, 422, "validation_error")
+
+        updated = client_a.patch(
+            f"/api/v1/documents/{document_id}",
+            headers=headers_a,
+            json={"name": "Official Transcript", "is_complete": True, "deadline_id": None},
+        )
+        assert updated.status_code == 200
+        assert updated.json()["name"] == "Official Transcript"
+        assert updated.json()["is_complete"] is True
+        assert updated.json()["deadline_id"] is None
+
+        _assert_error(
+            client_b.get(documents_url),
+            404,
+            "opportunity_not_found",
+        )
+        _assert_error(
+            client_b.post(documents_url, headers=headers_b, json={"name": "Hijack"}),
+            404,
+            "opportunity_not_found",
+        )
+        _assert_error(
+            client_b.patch(
+                f"/api/v1/documents/{document_id}",
+                headers=headers_b,
+                json={"name": "Hijacked"},
+            ),
+            404,
+            "document_not_found",
+        )
+        _assert_error(
+            client_b.delete(f"/api/v1/documents/{document_id}", headers=headers_b),
+            404,
+            "document_not_found",
+        )
+
+        no_csrf_delete = client_a.delete(
+            f"/api/v1/documents/{second.json()['id']}",
+            headers={"Origin": ALLOWED_ORIGIN},
+        )
+        _assert_error(no_csrf_delete, 403, "csrf_failed")
+        deleted = client_a.delete(f"/api/v1/documents/{document_id}", headers=headers_a)
+        assert deleted.status_code == 204
+        assert deleted.headers["cache-control"] == "no-store"
+        _assert_error(
+            client_a.delete(f"/api/v1/documents/{document_id}", headers=headers_a),
+            404,
+            "document_not_found",
+        )
+        remaining = client_a.get(documents_url).json()["items"]
+        assert [item["name"] for item in remaining] == ["CV"]
+
+    with engine.connect() as connection:
+        assert connection.execute(text("SELECT count(*) FROM documents")).scalar_one() == 1
+        owners = connection.execute(text("SELECT user_id FROM documents")).scalars().all()
+    assert [str(owner) for owner in owners] == [me_a["id"]]

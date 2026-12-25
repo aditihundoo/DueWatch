@@ -12,20 +12,28 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.db.models import Deadline, Opportunity
+from app.db.models import Deadline, Document, Opportunity
 from app.services.opportunities import (
+    DASHBOARD_OPPORTUNITY_LIMIT,
+    DeadlineInput,
+    DocumentInput,
     TrackerError,
     _decode_cursor,
     _encode_cursor,
     archive_opportunity,
     create_deadline,
+    create_document,
     create_opportunity,
     delete_deadline,
+    delete_document,
+    get_dashboard,
     get_deadline,
     get_opportunity,
     list_deadlines,
+    list_documents,
     list_opportunities,
     update_deadline,
+    update_document,
     update_opportunity,
 )
 
@@ -52,16 +60,19 @@ class FakeSession:
         row_results: list[list[Any]] | None = None,
         select_error: Exception | None = None,
         commit_error: Exception | None = None,
+        flush_error: Exception | None = None,
     ) -> None:
         self._scalar_results = deque(scalar_results or [])
         self._row_results = deque(row_results or [])
         self._select_error = select_error
         self._commit_error = commit_error
+        self._flush_error = flush_error
         self.statements: list[Any] = []
         self.added: list[Any] = []
         self.deleted: list[Any] = []
         self.commits = 0
         self.rollbacks = 0
+        self.flushes = 0
 
     def _run_select(self, statement: Any) -> None:
         self.statements.append(statement)
@@ -82,6 +93,14 @@ class FakeSession:
 
     def delete(self, instance: Any) -> None:
         self.deleted.append(instance)
+
+    def flush(self) -> None:
+        self.flushes += 1
+        if self._flush_error is not None:
+            raise self._flush_error
+        for instance in self.added:
+            if getattr(instance, "id", None) is None:
+                instance.id = uuid4()
 
     def commit(self) -> None:
         self.commits += 1
@@ -813,6 +832,422 @@ def test_delete_deadline_scopes_and_handles_failure() -> None:
             failing,  # type: ignore[arg-type]
             user_id=USER_ID,
             deadline_id=target.id,
+        )
+    _assert_tracker_error(exc_info, 503, "service_unavailable")
+    assert failing.rollbacks == 1
+
+
+def _document(
+    *,
+    user_id: UUID = USER_ID,
+    opportunity_id: UUID | None = None,
+    deadline_id: UUID | None = None,
+    name: str = "Transcript",
+    required: bool = True,
+    is_complete: bool = False,
+    sort_order: int = 0,
+) -> Document:
+    return Document(
+        id=uuid4(),
+        user_id=user_id,
+        opportunity_id=opportunity_id or uuid4(),
+        deadline_id=deadline_id,
+        name=name,
+        required=required,
+        is_complete=is_complete,
+        sort_order=sort_order,
+        created_at=NOW,
+        updated_at=NOW,
+    )
+
+
+def _deadline_input() -> DeadlineInput:
+    return DeadlineInput(
+        kind="final",
+        local_year=2031,
+        local_month=12,
+        local_day=27,
+        local_time=time(12, 30),
+        time_zone="Europe/London",
+        state="confirmed",
+        source_snippet="Deadline",
+    )
+
+
+def test_create_opportunity_with_deadlines_and_documents_is_atomic() -> None:
+    session = FakeSession()
+    created = create_opportunity(
+        session,  # type: ignore[arg-type]
+        user_id=USER_ID,
+        title="MSc",
+        organisation=None,
+        type=None,
+        status="preparing",
+        tags=[],
+        notes=None,
+        source_url=None,
+        deadlines=[_deadline_input()],
+        documents=[
+            DocumentInput(name="Transcript", deadline_index=0),
+            DocumentInput(name="CV", sort_order=5),
+        ],
+    )
+    assert created.id is not None
+    assert len(session.added) == 4
+    opportunity, deadline, transcript, cv = session.added
+    assert opportunity is created
+    assert isinstance(deadline, Deadline)
+    assert deadline.user_id == USER_ID
+    assert deadline.opportunity_id == created.id
+    assert deadline.kind == "final"
+    assert deadline.utc_instant == NOW
+    assert deadline.state == "confirmed"
+    assert isinstance(transcript, Document)
+    assert transcript.opportunity_id == created.id
+    assert transcript.deadline_id == deadline.id
+    assert transcript.required is True
+    assert transcript.is_complete is False
+    assert cv.deadline_id is None
+    assert cv.sort_order == 5
+    assert session.flushes == 2
+    assert session.commits == 1
+    assert session.rollbacks == 0
+
+
+def test_create_opportunity_rejects_invalid_nested_items_before_persisting() -> None:
+    unknown_time = DeadlineInput(
+        kind="final",
+        local_year=2024,
+        local_month=3,
+        local_day=10,
+        local_time=time(2, 30),
+        time_zone="America/New_York",
+        state="confirmed",
+        source_snippet=None,
+    )
+    session = FakeSession()
+    with pytest.raises(TrackerError) as exc_info:
+        create_opportunity(
+            session,  # type: ignore[arg-type]
+            user_id=USER_ID,
+            title="MSc",
+            organisation=None,
+            type=None,
+            status="interested",
+            tags=[],
+            notes=None,
+            source_url=None,
+            deadlines=[unknown_time],
+            documents=[DocumentInput(name="Transcript")],
+        )
+    _assert_tracker_error(exc_info, 422, "deadline_time_nonexistent")
+    assert session.added == []
+    assert session.commits == 0
+
+    bad_index_session = FakeSession()
+    with pytest.raises(TrackerError) as exc_info:
+        create_opportunity(
+            bad_index_session,  # type: ignore[arg-type]
+            user_id=USER_ID,
+            title="MSc",
+            organisation=None,
+            type=None,
+            status="interested",
+            tags=[],
+            notes=None,
+            source_url=None,
+            documents=[DocumentInput(name="Transcript", deadline_index=0)],
+        )
+    _assert_tracker_error(exc_info, 422, "invalid_deadline_index")
+    assert bad_index_session.added == []
+
+
+def test_create_opportunity_rolls_back_on_flush_failure() -> None:
+    session = FakeSession(flush_error=SQLAlchemyError("boom"))
+    with pytest.raises(TrackerError) as exc_info:
+        create_opportunity(
+            session,  # type: ignore[arg-type]
+            user_id=USER_ID,
+            title="MSc",
+            organisation=None,
+            type=None,
+            status="interested",
+            tags=[],
+            notes=None,
+            source_url=None,
+            deadlines=[_deadline_input()],
+            documents=[DocumentInput(name="Transcript", deadline_index=0)],
+        )
+    _assert_tracker_error(exc_info, 503, "service_unavailable")
+    assert session.commits == 0
+    assert session.rollbacks == 1
+
+
+def test_get_dashboard_returns_active_rows_and_deadlines_in_two_queries() -> None:
+    first = _opportunity(title="First")
+    second = _opportunity(title="Second")
+    first_deadline = _deadline(opportunity_id=first.id)
+    second_deadline = _deadline(opportunity_id=second.id)
+    session = FakeSession(row_results=[[first, second], [first_deadline, second_deadline]])
+    rows, truncated = get_dashboard(session, user_id=USER_ID)  # type: ignore[arg-type]
+    assert truncated is False
+    assert rows == [(first, [first_deadline]), (second, [second_deadline])]
+    assert len(session.statements) == 2
+
+    opportunity_statement = session.statements[0]
+    assert _statement_params(opportunity_statement)["user_id_1"] == USER_ID
+    assert "opportunities.archived_at IS NULL" in str(opportunity_statement)
+
+    deadline_statement = session.statements[1]
+    deadline_params = _statement_params(deadline_statement)
+    assert deadline_params["user_id_1"] == USER_ID
+    assert set(deadline_params["opportunity_id_1"]) == {first.id, second.id}
+    assert "ORDER BY deadlines.opportunity_id ASC" in str(deadline_statement)
+
+
+def test_get_dashboard_caps_results_and_flags_truncation() -> None:
+    empty_session = FakeSession(row_results=[[]])
+    rows, truncated = get_dashboard(empty_session, user_id=USER_ID)  # type: ignore[arg-type]
+    assert rows == []
+    assert truncated is False
+    assert len(empty_session.statements) == 1
+
+    opportunities = [
+        _opportunity(title=f"Opportunity {index}")
+        for index in range(DASHBOARD_OPPORTUNITY_LIMIT + 1)
+    ]
+    capped_session = FakeSession(row_results=[opportunities, []])
+    capped_rows, capped_truncated = get_dashboard(capped_session, user_id=USER_ID)  # type: ignore[arg-type]
+    assert len(capped_rows) == DASHBOARD_OPPORTUNITY_LIMIT
+    assert capped_truncated is True
+    assert capped_rows[0][0] is opportunities[0]
+    assert capped_rows[-1][0] is opportunities[DASHBOARD_OPPORTUNITY_LIMIT - 1]
+
+
+def test_get_dashboard_maps_database_failures() -> None:
+    first_failure = FakeSession(select_error=SQLAlchemyError("boom"))
+    with pytest.raises(TrackerError) as exc_info:
+        get_dashboard(first_failure, user_id=USER_ID)  # type: ignore[arg-type]
+    _assert_tracker_error(exc_info, 503, "service_unavailable")
+    assert first_failure.rollbacks == 1
+
+    opportunity = _opportunity()
+    deadline_failure = FakeSession(
+        row_results=[[opportunity]],
+        select_error=SQLAlchemyError("boom"),
+    )
+    with pytest.raises(TrackerError) as exc_info:
+        get_dashboard(deadline_failure, user_id=USER_ID)  # type: ignore[arg-type]
+    _assert_tracker_error(exc_info, 503, "service_unavailable")
+    assert deadline_failure.rollbacks == 1
+
+
+def test_list_documents_requires_owned_opportunity_and_orders() -> None:
+    opportunity = _opportunity()
+    documents = [_document(opportunity_id=opportunity.id)]
+    session = FakeSession(scalar_results=[opportunity], row_results=[documents])
+    assert (
+        list_documents(
+            session,  # type: ignore[arg-type]
+            user_id=USER_ID,
+            opportunity_id=opportunity.id,
+        )
+        == documents
+    )
+    statement = session.statements[1]
+    params = _statement_params(statement)
+    assert params["user_id_1"] == USER_ID
+    assert params["opportunity_id_1"] == opportunity.id
+    assert "ORDER BY documents.sort_order ASC" in str(statement)
+
+    with pytest.raises(TrackerError) as exc_info:
+        list_documents(
+            FakeSession(),  # type: ignore[arg-type]
+            user_id=OTHER_USER_ID,
+            opportunity_id=opportunity.id,
+        )
+    _assert_tracker_error(exc_info, 404, "opportunity_not_found")
+
+
+def test_create_document_validates_ownership_and_deadline_link() -> None:
+    opportunity = _opportunity()
+    deadline = _deadline(opportunity_id=opportunity.id)
+    session = FakeSession(scalar_results=[opportunity, deadline.id])
+    created = create_document(
+        session,  # type: ignore[arg-type]
+        user_id=USER_ID,
+        opportunity_id=opportunity.id,
+        name="Transcript",
+        required=True,
+        is_complete=False,
+        sort_order=2,
+        deadline_id=deadline.id,
+    )
+    assert created.user_id == USER_ID
+    assert created.opportunity_id == opportunity.id
+    assert created.deadline_id == deadline.id
+    assert created.sort_order == 2
+    assert created.id is not None
+    assert session.added == [created]
+    assert session.commits == 1
+
+    with pytest.raises(TrackerError) as exc_info:
+        create_document(
+            FakeSession(),  # type: ignore[arg-type]
+            user_id=OTHER_USER_ID,
+            opportunity_id=opportunity.id,
+            name="Transcript",
+            required=True,
+            is_complete=False,
+            sort_order=0,
+        )
+    _assert_tracker_error(exc_info, 404, "opportunity_not_found")
+
+    missing_deadline = FakeSession(scalar_results=[opportunity, None])
+    with pytest.raises(TrackerError) as exc_info:
+        create_document(
+            missing_deadline,  # type: ignore[arg-type]
+            user_id=USER_ID,
+            opportunity_id=opportunity.id,
+            name="Transcript",
+            required=True,
+            is_complete=False,
+            sort_order=0,
+            deadline_id=deadline.id,
+        )
+    _assert_tracker_error(exc_info, 404, "deadline_not_found")
+    assert missing_deadline.added == []
+
+    failing = FakeSession(
+        scalar_results=[opportunity],
+        commit_error=SQLAlchemyError("boom"),
+    )
+    with pytest.raises(TrackerError) as exc_info:
+        create_document(
+            failing,  # type: ignore[arg-type]
+            user_id=USER_ID,
+            opportunity_id=opportunity.id,
+            name="Transcript",
+            required=True,
+            is_complete=False,
+            sort_order=0,
+        )
+    _assert_tracker_error(exc_info, 503, "service_unavailable")
+    assert failing.rollbacks == 1
+
+
+def test_update_document_validates_fields_and_handles_failures() -> None:
+    document = _document()
+    session = FakeSession(scalar_results=[document])
+    updated = update_document(
+        session,  # type: ignore[arg-type]
+        user_id=USER_ID,
+        document_id=document.id,
+        changes={"name": "Updated", "is_complete": True, "required": False},
+    )
+    assert updated.name == "Updated"
+    assert updated.is_complete is True
+    assert updated.required is False
+    assert session.commits == 1
+
+    noop_target = _document()
+    noop = FakeSession(scalar_results=[noop_target])
+    update_document(
+        noop,  # type: ignore[arg-type]
+        user_id=USER_ID,
+        document_id=noop_target.id,
+        changes={},
+    )
+    assert noop.commits == 0
+
+    with pytest.raises(TrackerError) as exc_info:
+        update_document(
+            FakeSession(),  # type: ignore[arg-type]
+            user_id=USER_ID,
+            document_id=document.id,
+            changes={"user_id": OTHER_USER_ID},
+        )
+    _assert_tracker_error(exc_info, 422, "unknown_update_field")
+    assert exc_info.value.details == {"fields": ["user_id"]}
+
+    for field_name in ("name", "required", "is_complete", "sort_order"):
+        with pytest.raises(TrackerError) as exc_info:
+            update_document(
+                FakeSession(),  # type: ignore[arg-type]
+                user_id=USER_ID,
+                document_id=document.id,
+                changes={field_name: None},
+            )
+        _assert_tracker_error(exc_info, 422, "validation_error")
+
+    linked = _document()
+    linked_session = FakeSession(scalar_results=[linked, None])
+    with pytest.raises(TrackerError) as exc_info:
+        update_document(
+            linked_session,  # type: ignore[arg-type]
+            user_id=USER_ID,
+            document_id=linked.id,
+            changes={"deadline_id": uuid4()},
+        )
+    _assert_tracker_error(exc_info, 404, "deadline_not_found")
+    assert linked_session.commits == 0
+
+    unlink = _document(deadline_id=uuid4())
+    unlink_session = FakeSession(scalar_results=[unlink])
+    unlinked = update_document(
+        unlink_session,  # type: ignore[arg-type]
+        user_id=USER_ID,
+        document_id=unlink.id,
+        changes={"deadline_id": None},
+    )
+    assert unlinked.deadline_id is None
+    assert unlink_session.commits == 1
+
+    target = _document()
+    failing = FakeSession(
+        scalar_results=[target],
+        commit_error=SQLAlchemyError("boom"),
+    )
+    with pytest.raises(TrackerError) as exc_info:
+        update_document(
+            failing,  # type: ignore[arg-type]
+            user_id=USER_ID,
+            document_id=target.id,
+            changes={"name": "Updated"},
+        )
+    _assert_tracker_error(exc_info, 503, "service_unavailable")
+    assert failing.rollbacks == 1
+
+
+def test_delete_document_scopes_and_handles_failure() -> None:
+    document = _document()
+    session = FakeSession(scalar_results=[document])
+    delete_document(
+        session,  # type: ignore[arg-type]
+        user_id=USER_ID,
+        document_id=document.id,
+    )
+    assert session.deleted == [document]
+    assert session.commits == 1
+
+    with pytest.raises(TrackerError) as exc_info:
+        delete_document(
+            FakeSession(),  # type: ignore[arg-type]
+            user_id=OTHER_USER_ID,
+            document_id=document.id,
+        )
+    _assert_tracker_error(exc_info, 404, "document_not_found")
+
+    target = _document()
+    failing = FakeSession(
+        scalar_results=[target],
+        commit_error=SQLAlchemyError("boom"),
+    )
+    with pytest.raises(TrackerError) as exc_info:
+        delete_document(
+            failing,  # type: ignore[arg-type]
+            user_id=USER_ID,
+            document_id=target.id,
         )
     _assert_tracker_error(exc_info, 503, "service_unavailable")
     assert failing.rollbacks == 1

@@ -36,6 +36,7 @@ from app.domain.auth import (
     hash_token,
     pkce_challenge,
 )
+from app.domain.deadlines import DeadlineRuleError, normalize_time_zone
 
 SESSION_COOKIE = "duewatch_session"
 CSRF_COOKIE = "duewatch_csrf"
@@ -609,6 +610,53 @@ def revoke_session(
             code="auth_unavailable",
             message="Sign-in is temporarily unavailable. Please try again.",
         ) from exc
+
+
+def update_user_time_zone(
+    db: ORMSession,
+    *,
+    user_id: UUID,
+    time_zone: str,
+) -> User:
+    """Validate and persist a user's IANA time zone on their own account."""
+    try:
+        normalized = normalize_time_zone(time_zone)
+    except DeadlineRuleError as exc:
+        raise AuthError(
+            status_code=422,
+            code="invalid_time_zone",
+            message=exc.message,
+        ) from exc
+    if normalized is None:
+        raise AuthError(
+            status_code=422,
+            code="invalid_time_zone",
+            message="time_zone must be a valid IANA time zone name.",
+        )
+
+    try:
+        user = db.scalar(select(User).where(User.id == user_id))
+        if user is None:
+            raise AuthError(
+                status_code=401,
+                code="unauthorized",
+                message="Sign in required.",
+            )
+        if user.time_zone == normalized:
+            return user
+        user.time_zone = normalized
+        db.commit()
+        db.refresh(user)
+    except AuthError:
+        raise
+    except SQLAlchemyError as exc:
+        db.rollback()
+        raise AuthError(
+            status_code=503,
+            code="account_unavailable",
+            message="Account settings are temporarily unavailable. Please try again.",
+        ) from exc
+    return user
 
 
 def verify_origin(

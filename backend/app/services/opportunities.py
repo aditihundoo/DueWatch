@@ -10,7 +10,8 @@ from __future__ import annotations
 import base64
 import binascii
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime, time
 from typing import Any
 from uuid import UUID
@@ -19,7 +20,7 @@ from sqlalchemy import Select, and_, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session as ORMSession
 
-from app.db.models import OPPORTUNITY_STATUSES, Deadline, Opportunity
+from app.db.models import OPPORTUNITY_STATUSES, Deadline, Document, Opportunity
 from app.domain.deadlines import (
     DEADLINE_KINDS,
     DeadlineRuleError,
@@ -52,6 +53,17 @@ DEADLINE_UPDATE_FIELDS = frozenset(
     }
 )
 MAX_CURSOR_LENGTH = 512
+DASHBOARD_OPPORTUNITY_LIMIT = 200
+
+DOCUMENT_UPDATE_FIELDS = frozenset(
+    {
+        "name",
+        "required",
+        "is_complete",
+        "deadline_id",
+        "sort_order",
+    }
+)
 
 
 class TrackerError(Exception):
@@ -70,6 +82,28 @@ class TrackerError(Exception):
         self.code = code
         self.message = message
         self.details = details
+
+
+@dataclass(frozen=True)
+class DeadlineInput:
+    kind: str
+    local_year: int | None
+    local_month: int
+    local_day: int
+    local_time: time | None
+    time_zone: str | None
+    state: str
+    source_snippet: str | None
+    time_disambiguation: TimeDisambiguation | None = None
+
+
+@dataclass(frozen=True)
+class DocumentInput:
+    name: str
+    required: bool = True
+    is_complete: bool = False
+    sort_order: int = 0
+    deadline_index: int | None = None
 
 
 def _not_found(record: str) -> TrackerError:
@@ -119,6 +153,20 @@ def _resolve_or_raise(
     except DeadlineRuleError as exc:
         details = {"field": exc.field} if exc.field is not None else None
         raise _validation_error(exc.code, exc.message, details) from exc
+
+
+def _resolve_deadline_input(spec: DeadlineInput) -> ResolvedDeadline:
+    if spec.kind not in DEADLINE_KINDS:
+        raise _validation_error("invalid_deadline_kind", "Invalid deadline kind.")
+    return _resolve_or_raise(
+        local_year=spec.local_year,
+        local_month=spec.local_month,
+        local_day=spec.local_day,
+        local_time=spec.local_time,
+        time_zone=spec.time_zone,
+        state=spec.state,
+        time_disambiguation=spec.time_disambiguation,
+    )
 
 
 def _encode_cursor(created_at: datetime, row_id: UUID) -> str:
@@ -200,9 +248,26 @@ def create_opportunity(
     tags: list[str],
     notes: str | None,
     source_url: str | None,
+    deadlines: Sequence[DeadlineInput] = (),
+    documents: Sequence[DocumentInput] = (),
 ) -> Opportunity:
     if status not in OPPORTUNITY_STATUSES:
         raise _validation_error("invalid_opportunity_status", "Invalid opportunity status.")
+
+    resolved_deadlines: list[tuple[DeadlineInput, ResolvedDeadline]] = [
+        (spec, _resolve_deadline_input(spec)) for spec in deadlines
+    ]
+    deadline_count = len(resolved_deadlines)
+    for document in documents:
+        if document.deadline_index is not None and not (
+            0 <= document.deadline_index < deadline_count
+        ):
+            raise _validation_error(
+                "invalid_deadline_index",
+                "deadline_index must reference a deadline included in the same request.",
+                {"field": "deadline_index"},
+            )
+
     opportunity = Opportunity(
         user_id=user_id,
         title=title,
@@ -213,8 +278,46 @@ def create_opportunity(
         notes=notes,
         source_url=source_url,
     )
+    created_deadlines: list[Deadline] = []
     try:
         db.add(opportunity)
+        if resolved_deadlines or documents:
+            db.flush()
+            for spec, resolved in resolved_deadlines:
+                deadline = Deadline(
+                    user_id=user_id,
+                    opportunity_id=opportunity.id,
+                    kind=spec.kind,
+                    local_year=resolved.local_year,
+                    local_month=resolved.local_month,
+                    local_day=resolved.local_day,
+                    local_time=resolved.local_time,
+                    time_zone=resolved.time_zone,
+                    utc_instant=resolved.utc_instant,
+                    state=resolved.state,
+                    source_snippet=spec.source_snippet,
+                )
+                db.add(deadline)
+                created_deadlines.append(deadline)
+            if created_deadlines:
+                db.flush()
+            for document in documents:
+                deadline_id = (
+                    None
+                    if document.deadline_index is None
+                    else created_deadlines[document.deadline_index].id
+                )
+                db.add(
+                    Document(
+                        user_id=user_id,
+                        opportunity_id=opportunity.id,
+                        deadline_id=deadline_id,
+                        name=document.name,
+                        required=document.required,
+                        is_complete=document.is_complete,
+                        sort_order=document.sort_order,
+                    )
+                )
         db.commit()
         db.refresh(opportunity)
     except SQLAlchemyError as exc:
@@ -262,6 +365,64 @@ def list_opportunities(
         last = rows[-1]
         next_cursor = _encode_cursor(last.created_at, last.id)
     return rows, next_cursor
+
+
+def get_dashboard(
+    db: ORMSession,
+    *,
+    user_id: UUID,
+) -> tuple[list[tuple[Opportunity, list[Deadline]]], bool]:
+    """Return active opportunities with deadlines in a fixed two-query set."""
+    opportunity_statement = (
+        select(Opportunity)
+        .where(
+            Opportunity.user_id == user_id,
+            Opportunity.archived_at.is_(None),
+        )
+        .order_by(Opportunity.created_at.desc(), Opportunity.id.desc())
+        .limit(DASHBOARD_OPPORTUNITY_LIMIT + 1)
+    )
+    try:
+        rows = list(db.scalars(opportunity_statement).all())
+    except SQLAlchemyError as exc:
+        db.rollback()
+        raise _unavailable() from exc
+
+    truncated = len(rows) > DASHBOARD_OPPORTUNITY_LIMIT
+    opportunities = rows[:DASHBOARD_OPPORTUNITY_LIMIT]
+    if not opportunities:
+        return [], truncated
+
+    deadlines_by_opportunity: dict[UUID, list[Deadline]] = {
+        opportunity.id: [] for opportunity in opportunities
+    }
+    deadline_statement = (
+        select(Deadline)
+        .where(
+            Deadline.user_id == user_id,
+            Deadline.opportunity_id.in_(list(deadlines_by_opportunity)),
+        )
+        .order_by(
+            Deadline.opportunity_id.asc(),
+            Deadline.utc_instant.asc().nulls_last(),
+            Deadline.created_at.asc(),
+            Deadline.id.asc(),
+        )
+    )
+    try:
+        deadlines = list(db.scalars(deadline_statement).all())
+    except SQLAlchemyError as exc:
+        db.rollback()
+        raise _unavailable() from exc
+
+    for deadline in deadlines:
+        opportunities_for_deadline = deadlines_by_opportunity.get(deadline.opportunity_id)
+        if opportunities_for_deadline is not None:
+            opportunities_for_deadline.append(deadline)
+    return (
+        [(opportunity, deadlines_by_opportunity[opportunity.id]) for opportunity in opportunities],
+        truncated,
+    )
 
 
 def get_opportunity(db: ORMSession, *, user_id: UUID, opportunity_id: UUID) -> Opportunity:
@@ -488,6 +649,151 @@ def delete_deadline(db: ORMSession, *, user_id: UUID, deadline_id: UUID) -> None
     deadline = _get_deadline(db, user_id=user_id, deadline_id=deadline_id)
     try:
         db.delete(deadline)
+        db.commit()
+    except SQLAlchemyError as exc:
+        db.rollback()
+        raise _unavailable() from exc
+
+
+def _get_document(db: ORMSession, *, user_id: UUID, document_id: UUID) -> Document:
+    try:
+        document = db.scalar(
+            select(Document).where(
+                Document.id == document_id,
+                Document.user_id == user_id,
+            )
+        )
+    except SQLAlchemyError as exc:
+        db.rollback()
+        raise _unavailable() from exc
+    if document is None:
+        raise _not_found("document")
+    return document
+
+
+def _ensure_deadline_in_opportunity(
+    db: ORMSession,
+    *,
+    user_id: UUID,
+    opportunity_id: UUID,
+    deadline_id: UUID,
+) -> None:
+    try:
+        matched = db.scalar(
+            select(Deadline.id).where(
+                Deadline.id == deadline_id,
+                Deadline.opportunity_id == opportunity_id,
+                Deadline.user_id == user_id,
+            )
+        )
+    except SQLAlchemyError as exc:
+        db.rollback()
+        raise _unavailable() from exc
+    if matched is None:
+        raise _not_found("deadline")
+
+
+def list_documents(db: ORMSession, *, user_id: UUID, opportunity_id: UUID) -> list[Document]:
+    _get_opportunity(db, user_id=user_id, opportunity_id=opportunity_id)
+    statement = (
+        select(Document)
+        .where(
+            Document.user_id == user_id,
+            Document.opportunity_id == opportunity_id,
+        )
+        .order_by(Document.sort_order.asc(), Document.created_at.asc(), Document.id.asc())
+    )
+    try:
+        return list(db.scalars(statement).all())
+    except SQLAlchemyError as exc:
+        db.rollback()
+        raise _unavailable() from exc
+
+
+def create_document(
+    db: ORMSession,
+    *,
+    user_id: UUID,
+    opportunity_id: UUID,
+    name: str,
+    required: bool,
+    is_complete: bool,
+    sort_order: int,
+    deadline_id: UUID | None = None,
+) -> Document:
+    _get_opportunity(db, user_id=user_id, opportunity_id=opportunity_id)
+    if deadline_id is not None:
+        _ensure_deadline_in_opportunity(
+            db,
+            user_id=user_id,
+            opportunity_id=opportunity_id,
+            deadline_id=deadline_id,
+        )
+    document = Document(
+        user_id=user_id,
+        opportunity_id=opportunity_id,
+        deadline_id=deadline_id,
+        name=name,
+        required=required,
+        is_complete=is_complete,
+        sort_order=sort_order,
+    )
+    try:
+        db.add(document)
+        db.commit()
+        db.refresh(document)
+    except SQLAlchemyError as exc:
+        db.rollback()
+        raise _unavailable() from exc
+    return document
+
+
+def update_document(
+    db: ORMSession,
+    *,
+    user_id: UUID,
+    document_id: UUID,
+    changes: Mapping[str, Any],
+) -> Document:
+    unknown = set(changes) - DOCUMENT_UPDATE_FIELDS
+    if unknown:
+        raise _validation_error(
+            "unknown_update_field",
+            "One or more update fields are not allowed.",
+            {"fields": sorted(unknown)},
+        )
+    for required_field in ("name", "required", "is_complete", "sort_order"):
+        if required_field in changes and changes[required_field] is None:
+            raise _validation_error(
+                "validation_error",
+                f"{required_field} cannot be null.",
+                {"field": required_field},
+            )
+
+    document = _get_document(db, user_id=user_id, document_id=document_id)
+    if "deadline_id" in changes and changes["deadline_id"] is not None:
+        _ensure_deadline_in_opportunity(
+            db,
+            user_id=user_id,
+            opportunity_id=document.opportunity_id,
+            deadline_id=changes["deadline_id"],
+        )
+    for field, value in changes.items():
+        setattr(document, field, value)
+    try:
+        if changes:
+            db.commit()
+            db.refresh(document)
+    except SQLAlchemyError as exc:
+        db.rollback()
+        raise _unavailable() from exc
+    return document
+
+
+def delete_document(db: ORMSession, *, user_id: UUID, document_id: UUID) -> None:
+    document = _get_document(db, user_id=user_id, document_id=document_id)
+    try:
+        db.delete(document)
         db.commit()
     except SQLAlchemyError as exc:
         db.rollback()
