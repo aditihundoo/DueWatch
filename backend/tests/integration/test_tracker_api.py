@@ -372,7 +372,8 @@ def test_deadline_crud_date_only_aoe_and_dst_rules(auth_env: None, engine: Engin
         )
         assert aoe.status_code == 201
         aoe_body = aoe.json()
-        assert _parse_instant(aoe_body["utc_instant"]) == datetime(2031, 12, 28, 12, 0, tzinfo=UTC)
+        # Etc/GMT+12 is UTC-12: 2031-12-27 00:00 local + 12h = 2031-12-27 12:00Z.
+        assert _parse_instant(aoe_body["utc_instant"]) == datetime(2031, 12, 27, 12, 0, tzinfo=UTC)
         assert aoe_body["local_time"] is None
         assert aoe_body["requires_time_zone_confirmation"] is True
 
