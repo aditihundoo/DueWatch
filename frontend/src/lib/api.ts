@@ -22,6 +22,17 @@ export function isWakeupStatus(status: number): boolean {
   return status === 502 || status === 503 || status === 504;
 }
 
+export function isWakeupError(error: unknown): boolean {
+  return error instanceof ApiError && isWakeupStatus(error.status);
+}
+
+export function errorMessage(error: unknown, fallback: string): string {
+  if (error instanceof Error && error.message) {
+    return error.message;
+  }
+  return fallback;
+}
+
 async function parseResponse<T>(response: Response): Promise<T> {
   if (!response.ok) {
     let body: ApiErrorBody = {
@@ -42,6 +53,10 @@ async function parseResponse<T>(response: Response): Promise<T> {
       // Upstream returned a non-JSON error page (e.g. cold-start proxy error).
     }
     throw new ApiError(response.status, body);
+  }
+
+  if (response.status === 204) {
+    return undefined as T;
   }
 
   return (await response.json()) as T;
@@ -75,7 +90,7 @@ export async function apiGet<T>(path: string, signal?: AbortSignal): Promise<T> 
   return parseResponse<T>(response);
 }
 
-export async function apiPost<T>(path: string, body?: unknown): Promise<T> {
+async function apiSend<T>(method: "POST" | "PATCH" | "DELETE", path: string, body?: unknown) {
   const headers: Record<string, string> = { Accept: "application/json" };
   const csrfToken = readCookie("duewatch_csrf");
   if (csrfToken) {
@@ -85,7 +100,7 @@ export async function apiPost<T>(path: string, body?: unknown): Promise<T> {
     headers["Content-Type"] = "application/json";
   }
   const init: RequestInit = {
-    method: "POST",
+    method,
     headers,
     credentials: "same-origin",
   };
@@ -94,4 +109,16 @@ export async function apiPost<T>(path: string, body?: unknown): Promise<T> {
   }
   const response = await fetch(path, init);
   return parseResponse<T>(response);
+}
+
+export function apiPost<T>(path: string, body?: unknown): Promise<T> {
+  return apiSend<T>("POST", path, body);
+}
+
+export function apiPatch<T>(path: string, body?: unknown): Promise<T> {
+  return apiSend<T>("PATCH", path, body);
+}
+
+export function apiDelete<T = void>(path: string): Promise<T> {
+  return apiSend<T>("DELETE", path);
 }

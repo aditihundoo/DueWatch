@@ -1,24 +1,7 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ApiError, apiGet, apiPost, isWakeupStatus } from "../../lib/api";
-
-export interface MeResponse {
-  id: string;
-  email: string;
-  display_name: string | null;
-  avatar_url: string | null;
-  time_zone: string | null;
-}
-
-async function fetchMe(signal?: AbortSignal): Promise<MeResponse | null> {
-  try {
-    return await apiGet<MeResponse>("/api/v1/me", signal);
-  } catch (error) {
-    if (error instanceof ApiError && error.status === 401) {
-      return null;
-    }
-    throw error;
-  }
-}
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { apiPost } from "../../lib/api";
+import { ME_QUERY_KEY, useMeQuery } from "./useMe";
+import type { MeResponse } from "../../lib/types";
 
 function isHttpsUrl(value: string | null): value is string {
   return typeof value === "string" && value.startsWith("https://");
@@ -26,22 +9,25 @@ function isHttpsUrl(value: string | null): value is string {
 
 export function SessionCard() {
   const queryClient = useQueryClient();
-  const meQuery = useQuery({
-    queryKey: ["me"],
-    queryFn: ({ signal }) => fetchMe(signal),
-    retry: 1,
-    retryDelay: 1500,
-  });
+  const meQuery = useMeQuery();
 
   const logoutMutation = useMutation({
     mutationFn: () => apiPost<{ status: "ok" }>("/api/v1/auth/logout"),
     onSuccess: () => {
-      queryClient.setQueryData<MeResponse | null>(["me"], null);
+      queryClient.setQueryData<MeResponse | null>(ME_QUERY_KEY, null);
+      queryClient.removeQueries({
+        predicate: (query) => query.queryKey[0] !== "me" && query.queryKey[0] !== "health",
+      });
     },
   });
 
   const errorOrFailure = meQuery.error ?? meQuery.failureReason;
-  const isWaking = errorOrFailure instanceof ApiError && isWakeupStatus(errorOrFailure.status);
+  const isWaking =
+    errorOrFailure instanceof Error &&
+    "status" in errorOrFailure &&
+    (errorOrFailure.status === 502 ||
+      errorOrFailure.status === 503 ||
+      errorOrFailure.status === 504);
 
   let badgeLabel = "Checking session";
   let badgeClasses =

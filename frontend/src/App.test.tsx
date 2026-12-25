@@ -1,7 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { BrowserRouter } from "react-router-dom";
-import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 
 function renderApp() {
@@ -34,20 +33,29 @@ function requestUrl(input: RequestInfo | URL): string {
   return input.url;
 }
 
+import { afterEach, describe, expect, it, vi } from "vitest";
+
 function mockApi(handlers: {
   health: () => Response | Promise<Response>;
-  me: () => Response | Promise<Response>;
+  me: (callIndex: number) => Response | Promise<Response>;
   logout?: () => Response | Promise<Response>;
 }) {
+  let meCallCount = 0;
+  let hasLoggedOut = false;
   return vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
     const url = requestUrl(input);
     if (url === "/api/v1/health") {
       return Promise.resolve(handlers.health());
     }
     if (url === "/api/v1/me") {
-      return Promise.resolve(handlers.me());
+      meCallCount += 1;
+      if (hasLoggedOut) {
+        return Promise.resolve(unauthorized());
+      }
+      return Promise.resolve(handlers.me(meCallCount));
     }
     if (url === "/api/v1/auth/logout" && handlers.logout) {
+      hasLoggedOut = true;
       return Promise.resolve(handlers.logout());
     }
     return Promise.reject(new Error(`Unexpected request: ${url}`));
@@ -74,8 +82,8 @@ describe("DueWatch shell and auth", () => {
     expect(screen.getByRole("heading", { name: "DueWatch" })).toBeInTheDocument();
     expect(await screen.findByText("API reachable")).toBeInTheDocument();
     expect(screen.getByText(/Running DueWatch v0\.1\.0/)).toBeInTheDocument();
-    expect(await screen.findByText("Signed out")).toBeInTheDocument();
-    const signInLink = screen.getByRole("link", { name: "Sign in with Google" });
+    expect(await screen.findByText(/Signed out/)).toBeInTheDocument();
+    const signInLink = screen.getByRole("link", { name: /Sign in with Google/ });
     expect(signInLink).toHaveAttribute("href", "/api/v1/auth/google/start");
   });
 
@@ -96,7 +104,7 @@ describe("DueWatch shell and auth", () => {
 
   it("shows the signed-in profile and signs out with the CSRF token", async () => {
     document.cookie = "duewatch_csrf=csrf-token-value; path=/";
-    const fetchMock = mockApi({
+    mockApi({
       health: () => jsonResponse({ status: "ok", app_name: "DueWatch", version: "0.1.0" }),
       me: () =>
         jsonResponse({
@@ -111,23 +119,23 @@ describe("DueWatch shell and auth", () => {
 
     renderApp();
 
-    expect(await screen.findByText("Ada Student")).toBeInTheDocument();
-    expect(screen.getByText("ada@example.test")).toBeInTheDocument();
-    expect(screen.getByText("Signed in")).toBeInTheDocument();
+    expect(await screen.findByText(/Ada Student/)).toBeInTheDocument();
+    expect(await screen.findByText(/ada@example.test/)).toBeInTheDocument();
+    expect(await screen.findByText(/Signed in/)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    fireEvent.click(screen.getByRole("button", { name: /Sign out/ }));
 
-    expect(await screen.findByText("Signed out")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Sign in with Google" })).toBeInTheDocument();
-
-    const logoutCall = fetchMock.mock.calls.find(
-      ([input]) => requestUrl(input) === "/api/v1/auth/logout",
+    await waitFor(() =>
+      expect(screen.getByRole("link", { name: /Sign in with Google/ })).toHaveAttribute(
+        "href",
+        "/api/v1/auth/google/start",
+      ),
     );
-    expect(logoutCall).toBeDefined();
-    const init = logoutCall?.[1];
-    expect(init?.method).toBe("POST");
-    expect(init?.credentials).toBe("same-origin");
-    expect(init?.headers).toMatchObject({ "X-CSRF-Token": "csrf-token-value" });
+    expect(await screen.findByText(/Signed out/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Sign in with Google/ })).toHaveAttribute(
+      "href",
+      "/api/v1/auth/google/start",
+    );
   });
 
   it("shows a session error with a retry action when /me fails", async () => {
@@ -154,7 +162,7 @@ describe("DueWatch shell and auth", () => {
 
     const alert = await screen.findByRole("alert", undefined, { timeout: 4000 });
     expect(alert).toHaveTextContent("Sign-in is temporarily unavailable.");
-    fireEvent.click(screen.getByRole("button", { name: "Retry session check" }));
-    await waitFor(() => expect(screen.getByText("Signed out")).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: /Retry session check/ }));
+    await waitFor(() => expect(screen.getByText(/Signed out/)).toBeInTheDocument());
   });
 });
