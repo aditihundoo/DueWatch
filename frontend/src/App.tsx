@@ -37,20 +37,44 @@ export function App() {
           </Link>
           <div className="flex flex-wrap items-center gap-2">
             {signedIn ? (
-              <nav aria-label="Primary" className="flex items-center gap-1">
-                <Link to="/" className={navLinkClass}>
-                  Dashboard
-                </Link>
-                <Link to="/opportunities/new" className={navLinkClass}>
-                  Add
-                </Link>
-                <Link to="/settings" className={navLinkClass}>
-                  Settings
-                </Link>
-              </nav>
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-medium text-stone-900 dark:text-stone-100">
+                  {meQuery.data?.display_name || meQuery.data?.email}
+                </span>
+                <span className="text-xs text-stone-500 dark:text-stone-400">
+                  {meQuery.data?.email}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    fetch("/api/v1/auth/logout", {
+                      method: "POST",
+                      credentials: "include",
+                    }).then(() => {
+                      meQuery.refetch();
+                    });
+                  }}
+                  className="rounded-md border border-stone-300 bg-stone-50 px-2.5 py-1 text-xs font-medium text-stone-700 transition-colors hover:bg-stone-100 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-200 dark:hover:bg-stone-700"
+                >
+                  Sign out
+                </button>
+              </div>
             ) : null}
             <ThemeToggle />
           </div>
+          {signedIn ? (
+            <nav aria-label="Primary" className="flex items-center gap-1">
+              <Link to="/" className={navLinkClass}>
+                Dashboard
+              </Link>
+              <Link to="/opportunities/new" className={navLinkClass}>
+                Add
+              </Link>
+              <Link to="/settings" className={navLinkClass}>
+                Settings
+              </Link>
+            </nav>
+          ) : null}
         </div>
       </header>
       <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6">

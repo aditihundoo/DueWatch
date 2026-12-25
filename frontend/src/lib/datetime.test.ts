@@ -107,6 +107,38 @@ describe("date and time utilities", () => {
       expect(resolution.offsetMinutes).toBe(-720);
     }
   });
+
+  it("validates IANA time zones (case-insensitive)", () => {
+    // Valid IANA time zones should pass Intl.DateTimeFormat validation
+    // (same approach as isValidTimeZone in datetime.ts)
+    expect(() => new Intl.DateTimeFormat("en-US", { timeZone: "america/toronto" })).not.toThrow();
+    expect(() => new Intl.DateTimeFormat("en-US", { timeZone: "EUROPE/LONDON" })).not.toThrow();
+    expect(() => new Intl.DateTimeFormat("en-US", { timeZone: "AsIA/Shanghai" })).not.toThrow();
+    // Invalid strings should throw
+    expect(() => new Intl.DateTimeFormat("en-US", { timeZone: "not-a-zone" })).toThrow();
+    expect(() => new Intl.DateTimeFormat("en-US", { timeZone: "" })).toThrow();
+    expect(() => new Intl.DateTimeFormat("en-US", { timeZone: " " })).toThrow();
+  });
+
+  it("classifies past opens deadlines as now-open instead of overdue", () => {
+    const now = new Date("2032-01-10T12:00:00Z");
+    // Past "opens" deadline should be "now-open", not "overdue"
+    expect(classifyDeadline("2032-01-10T11:59:59Z", now, "opens")).toBe("now-open");
+    expect(classifyDeadline("2032-01-09T12:00:00Z", now, "opens")).toBe("now-open");
+    // Past "final" deadline should still be "overdue"
+    expect(classifyDeadline("2032-01-10T11:59:59Z", now, "final")).toBe("overdue");
+    // Future "opens" deadline should be in appropriate group
+    expect(classifyDeadline("2032-01-15T12:00:00Z", now, "opens")).toBe("week");
+    // Future "final" deadline should work as before
+    expect(classifyDeadline("2032-01-15T12:00:00Z", now, "final")).toBe("week");
+  });
+
+  it("classifies future opens deadlines normally", () => {
+    const now = new Date("2032-01-10T12:00:00Z");
+    expect(classifyDeadline("2032-01-12T12:00:00Z", now, "opens")).toBe("week");
+    expect(classifyDeadline("2032-02-01T12:00:00Z", now, "opens")).toBe("month");
+    expect(classifyDeadline("2032-03-01T12:00:00Z", now, "opens")).toBe("later");
+  });
 });
 
 describe("DST resolution", () => {

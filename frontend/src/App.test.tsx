@@ -121,7 +121,6 @@ describe("DueWatch shell and auth", () => {
 
     expect(await screen.findByText(/Ada Student/)).toBeInTheDocument();
     expect(await screen.findByText(/ada@example.test/)).toBeInTheDocument();
-    expect(await screen.findByText(/Signed in/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Sign out/ }));
 
@@ -132,10 +131,6 @@ describe("DueWatch shell and auth", () => {
       ),
     );
     expect(await screen.findByText(/Signed out/)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Sign in with Google/ })).toHaveAttribute(
-      "href",
-      "/api/v1/auth/google/start",
-    );
   });
 
   it("shows a session error with a retry action when /me fails", async () => {

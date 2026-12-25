@@ -10,21 +10,14 @@ import type { MeResponse } from "../../lib/types";
 
 const COMMON_TIME_ZONES = [
   "UTC",
-  "Europe/London",
-  "Europe/Dublin",
+  "Etc/GMT+12",
   "Europe/Paris",
-  "Europe/Berlin",
-  "Europe/Madrid",
-  "Europe/Rome",
-  "Europe/Amsterdam",
-  "Europe/Stockholm",
-  "Europe/Warsaw",
-  "Europe/Athens",
-  "America/Toronto",
+  "Europe/London",
   "America/New_York",
   "America/Chicago",
   "America/Denver",
   "America/Los_Angeles",
+  "America/Toronto",
   "America/Vancouver",
   "America/Halifax",
   "America/Sao_Paulo",
@@ -41,7 +34,38 @@ const COMMON_TIME_ZONES = [
   "Australia/Sydney",
   "Australia/Perth",
   "Pacific/Auckland",
-  "Etc/GMT+12",
+] as const;
+
+const CITY_SEARCH_ZONES = [
+  "America/New_York",
+  "America/Chicago",
+  "America/Denver",
+  "America/Los_Angeles",
+  "America/Toronto",
+  "America/Vancouver",
+  "America/Halifax",
+  "Europe/London",
+  "Europe/Paris",
+  "Europe/Berlin",
+  "Europe/Rome",
+  "Europe/Madrid",
+  "Europe/Amsterdam",
+  "Europe/Stockholm",
+  "Europe/Warsaw",
+  "Europe/Athens",
+  "Africa/Lagos",
+  "Africa/Johannesburg",
+  "Africa/Nairobi",
+  "Asia/Dubai",
+  "Asia/Kolkata",
+  "Asia/Singapore",
+  "Asia/Hong_Kong",
+  "Asia/Shanghai",
+  "Asia/Tokyo",
+  "Asia/Seoul",
+  "Australia/Sydney",
+  "Australia/Perth",
+  "Pacific/Auckland",
 ] as const;
 
 export function TimeZoneForm() {
@@ -71,7 +95,14 @@ export function TimeZoneForm() {
     setSavedMessage(null);
     const candidate = timeZone.trim();
     if (!candidate) {
-      setFormError("Enter a time zone, such as Europe/London.");
+      setFormError("Enter a time zone, such as UTC.");
+      return;
+    }
+    // Validate IANA time zone (case-insensitive)
+    try {
+      new Intl.DateTimeFormat("en-US", { timeZone: candidate });
+    } catch {
+      setFormError("That is not a recognised IANA time zone. Try a name like America/Toronto.");
       return;
     }
     setFormError(null);
@@ -138,6 +169,9 @@ export function TimeZoneForm() {
           </div>
           <datalist id="time-zone-options">
             {COMMON_TIME_ZONES.map((zone) => (
+              <option key={zone} value={zone} />
+            ))}
+            {CITY_SEARCH_ZONES.map((zone) => (
               <option key={zone} value={zone} />
             ))}
           </datalist>

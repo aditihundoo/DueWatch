@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { ErrorCard, Notice, ServerWakeupBanner, SkeletonBlock } from "../../components/Feedback";
-import { apiPost, ApiError } from "../../lib/api";
 import {
   URGENCY_GROUPS,
   collectTags,
@@ -11,7 +10,9 @@ import {
   groupDashboardItems,
   type DashboardEntry,
   type UrgencyGroupId,
+  GroupedDashboard,
 } from "../../lib/datetime";
+import { ApiError } from "../../lib/api";
 import { buttonClass, cardClass, inputClass, labelClass } from "../../lib/styles";
 import { OPPORTUNITY_STATUSES, type DashboardItem, type OpportunityStatus } from "../../lib/types";
 import { useWakeupNotice } from "../../lib/useWakeup";
@@ -25,6 +26,7 @@ const GROUP_STYLES: Record<UrgencyGroupId, string> = {
   week: "border-l-4 border-l-amber-600",
   month: "border-l-4 border-l-teal-700",
   later: "border-l-4 border-l-stone-400",
+  "now-open": "border-l-4 border-l-teal-700",
 };
 
 function DashboardDeadlineRow({
@@ -102,15 +104,6 @@ export function DashboardPage({ now }: { now?: Date }) {
   const me = meQuery.data ?? null;
   const userTimeZone = effectiveUserTimeZone(me);
 
-  const logoutMutation = useMutation({
-    mutationFn: () => apiPost<{ status: "ok" }>("/api/v1/auth/logout"),
-    onSuccess: () => {
-      queryClient.setQueryData(ME_QUERY_KEY, null);
-      queryClient.removeQueries({ queryKey: ["dashboard"] });
-      void queryClient.invalidateQueries({ queryKey: DASHBOARD_QUERY_KEY });
-    },
-  });
-
   const dashboardQuery = useQuery({
     queryKey: DASHBOARD_QUERY_KEY,
     queryFn: ({ signal }) => fetchDashboard(signal),
@@ -134,7 +127,7 @@ export function DashboardPage({ now }: { now?: Date }) {
     () => filterDashboardItems(items, { query: queryText, status: statusFilter, tag: tagFilter }),
     [items, queryText, statusFilter, tagFilter],
   );
-  const grouped = groupDashboardItems(filtered, now ?? new Date());
+  const grouped = groupDashboardItems(filtered, now ?? new Date()) as GroupedDashboard;
   const hasFilters = queryText.trim() !== "" || statusFilter !== "all" || tagFilter !== "all";
 
   function clearFilters() {
@@ -303,6 +296,37 @@ export function DashboardPage({ now }: { now?: Date }) {
                 </section>
               );
             })}
+            {(grouped.nowOpenEntries?.length ?? 0) > 0 ? (
+              <section
+                key="now-open"
+                aria-labelledby="group-now-open-heading"
+                className="space-y-2"
+              >
+                <div className="flex items-center justify-between rounded-md border border-teal-200 bg-teal-50 px-3 py-2 dark:border-teal-800 dark:bg-teal-950/60">
+                  <h2
+                    id="group-now-open-heading"
+                    className="text-sm font-semibold text-stone-900 dark:text-stone-100"
+                  >
+                    Now open
+                  </h2>
+                  <span
+                    aria-label={`${grouped.nowOpenEntries?.length ?? 0} ${(grouped.nowOpenEntries?.length ?? 0) === 1 ? "deadline" : "deadlines"}`}
+                    className="rounded-md border border-teal-300 bg-teal-100 px-2 py-0.5 text-xs font-semibold text-teal-900 dark:border-teal-800 dark:bg-teal-950 dark:text-teal-200"
+                  >
+                    {grouped.nowOpenEntries?.length ?? 0}
+                  </span>
+                </div>
+                <div className="space-y-2">
+                  {(grouped.nowOpenEntries ?? []).map((entry) => (
+                    <DashboardDeadlineRow
+                      key={`${entry.opportunity.id}-${entry.deadline.id}`}
+                      entry={entry}
+                      userTimeZone={userTimeZone}
+                    />
+                  ))}
+                </div>
+              </section>
+            ) : null}
             {grouped.noDeadlines.length > 0 ? (
               <section aria-labelledby="group-none-heading" className="space-y-2">
                 <div className="flex items-center justify-between rounded-md border border-stone-200 bg-stone-100/70 px-3 py-2 dark:border-stone-800 dark:bg-stone-900/60">
@@ -341,16 +365,6 @@ export function DashboardPage({ now }: { now?: Date }) {
             <strong className="font-semibold text-stone-800 dark:text-stone-200">
               {formatZoneLabel(userTimeZone, now ?? new Date())}
             </strong>
-            Hello, {me?.display_name || "Guest"}!{/* " " */}
-            {me?.email || ""} Signed in{" "}
-            <button
-              type="button"
-              onClick={() => logoutMutation.mutate()}
-              disabled={logoutMutation.isPending}
-              className="rounded-md border border-stone-300 bg-stone-50 px-3 py-1.5 text-sm font-medium text-stone-800 transition-colors hover:bg-stone-100 disabled:cursor-not-allowed disabled:opacity-60 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-100 dark:hover:bg-stone-700"
-            >
-              {logoutMutation.isPending ? "Signing out…" : "Sign out"}
-            </button>
             {me?.time_zone ? null : " (browser default)"} {"\u00b7"}{" "}
             <Link to="/settings" className="underline underline-offset-2">
               Change time zone

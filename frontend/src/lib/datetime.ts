@@ -351,7 +351,7 @@ export function formatDeadlineSource(deadline: Deadline, instantOverride?: Date 
   return `Source date: ${dateText} \u00b7 source time zone unavailable`;
 }
 
-export type UrgencyGroupId = "overdue" | "week" | "month" | "later";
+export type UrgencyGroupId = "overdue" | "week" | "month" | "later" | "now-open";
 
 export const URGENCY_GROUPS: ReadonlyArray<{ id: UrgencyGroupId; label: string }> = [
   { id: "overdue", label: "Overdue" },
@@ -368,15 +368,24 @@ export interface DashboardEntry {
 export interface GroupedDashboard {
   groups: Record<UrgencyGroupId, DashboardEntry[]>;
   noDeadlines: DashboardItem[];
+  nowOpenEntries: DashboardEntry[] | undefined;
 }
 
-export function classifyDeadline(utcInstant: string | null, now: Date): UrgencyGroupId {
+export function classifyDeadline(
+  utcInstant: string | null,
+  now: Date,
+  kind: DeadlineKind = "final",
+): UrgencyGroupId {
   const instant = parseInstant(utcInstant);
   if (!instant) {
     return "later";
   }
   const diffMs = instant.getTime() - now.getTime();
   if (diffMs < 0) {
+    // Past date: "overdue" for most kinds, but "Now open" for opens
+    if (kind === "opens") {
+      return "now-open" as UrgencyGroupId;
+    }
     return "overdue";
   }
   if (diffMs <= 7 * DAY_MS) {
@@ -429,8 +438,10 @@ export function groupDashboardItems(
     week: [],
     month: [],
     later: [],
+    "now-open": [],
   };
   const noDeadlines: DashboardItem[] = [];
+  const nowOpenIds = new Set<string>();
 
   for (const opportunity of items) {
     if (opportunity.deadlines.length === 0) {
@@ -438,8 +449,22 @@ export function groupDashboardItems(
       continue;
     }
     for (const deadline of opportunity.deadlines) {
-      const group = classifyDeadline(deadline.utc_instant, now);
-      groups[group].push({ opportunity, deadline });
+      const group = classifyDeadline(deadline.utc_instant, now, deadline.kind);
+      if (group === "now-open") {
+        nowOpenIds.add(deadline.id);
+      } else {
+        groups[group].push({ opportunity, deadline });
+      }
+    }
+  }
+
+  // Gather now-open entries
+  const nowOpenEntries: DashboardEntry[] = [];
+  for (const opportunity of items) {
+    for (const deadline of opportunity.deadlines) {
+      if (nowOpenIds.has(deadline.id)) {
+        nowOpenEntries.push({ opportunity, deadline });
+      }
     }
   }
 
@@ -459,7 +484,11 @@ export function groupDashboardItems(
     entries.sort(compareEntries);
   }
   noDeadlines.sort((a, b) => a.title.localeCompare(b.title));
-  return { groups, noDeadlines };
+  return {
+    groups,
+    noDeadlines,
+    nowOpenEntries: nowOpenEntries.length > 0 ? nowOpenEntries : undefined,
+  };
 }
 
 export interface DashboardFilters {

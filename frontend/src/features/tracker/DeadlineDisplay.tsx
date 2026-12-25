@@ -139,11 +139,6 @@ export function DeadlineSummary({
       <DeadlinePrimary deadline={deadline} userTimeZone={userTimeZone} />
       <DeadlineSourceMeta deadline={deadline} />
       <DeadlineCutoff deadline={deadline} userTimeZone={userTimeZone} />
-      {deadline.local_time === null && deadline.utc_instant ? (
-        <span className="block text-xs text-stone-600 dark:text-stone-400">
-          Date-only rule: 00:00 in {deadline.time_zone ?? zoneLabel} is the cutoff.
-        </span>
-      ) : null}
       {deadline.requires_time_zone_confirmation ? (
         <span className="block text-xs font-medium text-amber-900 dark:text-amber-200">
           Anywhere on Earth ({zoneLabel}) needs your confirmation.
