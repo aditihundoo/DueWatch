@@ -4,9 +4,9 @@ Keep the working product name in one constant (`APP_NAME`) so it can be changed 
 """
 
 from functools import lru_cache
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.domain.auth import canonical_origin
@@ -34,6 +34,14 @@ class Settings(BaseSettings):
     startup_db_connect_timeout_seconds: int = Field(default=10, ge=1, le=60)
     startup_db_max_attempts: int = Field(default=3, ge=1, le=10)
     startup_db_retry_delay_seconds: float = Field(default=2.0, ge=0, le=30)
+
+    # Bounded, resumable hourly tick. The lease must outlast the soft budget so a
+    # job running inside an active tick is never reclaimed by an overlapping tick.
+    tick_batch_limit: int = Field(default=20, ge=1, le=100)
+    tick_soft_budget_seconds: float = Field(default=45.0, gt=0, le=75)
+    tick_job_lease_seconds: int = Field(default=300, ge=60, le=3600)
+    tick_retry_base_seconds: int = Field(default=60, ge=1, le=3600)
+    tick_retry_max_seconds: int = Field(default=3600, ge=1, le=86400)
     # Shared secret with the Pages Function proxy for signing the end-client IP
     # forwarded in X-Client-IP-Signature. Optional: when unset or blank, auth
     # rate limits fall back to the direct peer host instead of trusting headers.
@@ -63,6 +71,16 @@ class Settings(BaseSettings):
             return origins
         redirect_origin = canonical_origin(self.google_redirect_uri, allow_path=True)
         return [redirect_origin] if redirect_origin is not None else []
+
+    @model_validator(mode="after")
+    def _validate_tick_timing(self) -> Self:
+        if self.tick_job_lease_seconds <= self.tick_soft_budget_seconds:
+            raise ValueError(
+                "TICK_JOB_LEASE_SECONDS must be greater than TICK_SOFT_BUDGET_SECONDS."
+            )
+        if self.tick_retry_max_seconds < self.tick_retry_base_seconds:
+            raise ValueError("TICK_RETRY_MAX_SECONDS must be at least TICK_RETRY_BASE_SECONDS.")
+        return self
 
     def validate_startup(self) -> None:
         if self.env == "production" and self.enable_test_auth:

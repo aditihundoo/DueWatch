@@ -86,7 +86,8 @@ The Worker's `API_ORIGIN` var is in `scheduler/wrangler.toml`; store `SCHEDULER_
 - The Worker runs hourly at `05` minutes past the hour (UTC) and calls `POST /api/v1/internal/tick` with its 90 s request timeout. `runTickWithRetry` retries after HTTP `502`, `503`, or `504` with 20 s and 40 s waits.
 - Rotate `SCHEDULER_SECRET` in both Render env vars and Cloudflare Worker secrets (from `scheduler`: `npx --yes wrangler@4.176.2 secret put SCHEDULER_SECRET`).
 - If a run fails or times out, jobs stay in Postgres and are picked up on the next hourly tick (no lost jobs; missed reminder offsets are suppressed per spec).
-- Logs contain HTTP status and aggregate counts only — never URLs, emails, names, secrets, or page text.
+- Each tick recovers stale job locks (lease expired), claims due `queued`/`failed` jobs with `FOR UPDATE SKIP LOCKED`, and commits after each job. Fresh locks are never reclaimed, so overlapping or retried ticks do not run the same job twice. Retryable failures back off exponentially; exhausted jobs move to `dead`. Counts stored in `scheduler_runs`: `claimed` (job attempts started), `succeeded`, `failed` (terminal `dead`, including stale-lock exhaustion), `deferred` (failed attempts rescheduled with backoff), and `remaining` (due jobs left for a later tick). Tune with `TICK_BATCH_LIMIT` (default 20), `TICK_SOFT_BUDGET_SECONDS` (45), `TICK_JOB_LEASE_SECONDS` (300; must exceed the soft budget), `TICK_RETRY_BASE_SECONDS` (60), and `TICK_RETRY_MAX_SECONDS` (3600).
+- Logs contain HTTP status, aggregate counts, internal job IDs/types, and fixed error codes only — never URLs, emails, names, secrets, or page text.
 
 ## Deployment Checklist
 
@@ -98,5 +99,5 @@ The Worker's `API_ORIGIN` var is in `scheduler/wrangler.toml`; store `SCHEDULER_
    - `GET https://duewatch-djm.pages.dev/api/v1/health` → `200` (check Neon stays suspended).
    - `GET https://duewatch-djm.pages.dev/api/v1/ready` → `200` with `{"status":"ok","db":"ok"}`.
    - `GET https://duewatch-djm.pages.dev/api/v1/me` → `401` signed out; `GET https://duewatch-djm.pages.dev/api/v1/auth/google/start` → `302` to Google when configured (or `503 google_oauth_not_configured` when variables are blank).
-   - `POST https://duewatch-api.onrender.com/api/v1/internal/tick` without a secret → `401`; with the configured secret → `200` zero counts (Phase 0; job processing lands in Phase 2).
+   - `POST https://duewatch-api.onrender.com/api/v1/internal/tick` without a secret → `401`; with the configured secret → `200` with aggregate counts (job queue processing is active; `scheduler_runs` records each tick).
    - Confirm manual trigger of `duewatch-scheduler` succeeds.
