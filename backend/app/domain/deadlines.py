@@ -19,6 +19,32 @@ ANYWHERE_ON_EARTH_TIME_ZONE = "Etc/GMT+12"
 DEADLINE_KINDS = ("opens", "early", "final", "documents", "result")
 DEADLINE_STATES = ("suggested", "confirmed")
 
+# Legacy identifiers still emitted by browser Intl APIs (and old saved rows),
+# mapped to the current IANA names stored in the database.
+TIME_ZONE_ALIASES: dict[str, str] = {
+    "Africa/Asmera": "Africa/Asmara",
+    "America/Buenos_Aires": "America/Argentina/Buenos_Aires",
+    "America/Catamarca": "America/Argentina/Catamarca",
+    "America/Coral_Harbour": "America/Atikokan",
+    "America/Cordoba": "America/Argentina/Cordoba",
+    "America/Godthab": "America/Nuuk",
+    "America/Indianapolis": "America/Indiana/Indianapolis",
+    "America/Jujuy": "America/Argentina/Jujuy",
+    "America/Louisville": "America/Kentucky/Louisville",
+    "America/Mendoza": "America/Argentina/Mendoza",
+    "Asia/Calcutta": "Asia/Kolkata",
+    "Asia/Katmandu": "Asia/Kathmandu",
+    "Asia/Rangoon": "Asia/Yangon",
+    "Asia/Saigon": "Asia/Ho_Chi_Minh",
+    "Atlantic/Faeroe": "Atlantic/Faroe",
+    "Europe/Kiev": "Europe/Kyiv",
+    "GMT": "Etc/UTC",
+    "Pacific/Enderbury": "Pacific/Kanton",
+    "Pacific/Ponape": "Pacific/Pohnpei",
+    "Pacific/Truk": "Pacific/Chuuk",
+    "UTC": "Etc/UTC",
+}
+
 DeadlineKind = Literal["opens", "early", "final", "documents", "result"]
 DeadlineState = Literal["suggested", "confirmed"]
 TimeDisambiguation = Literal["earlier", "later"]
@@ -58,6 +84,7 @@ def normalize_time_zone(value: str | None) -> str | None:
     candidate = value.strip()
     if not candidate:
         return None
+    candidate = TIME_ZONE_ALIASES.get(candidate, candidate)
     if len(candidate) > 64:
         raise DeadlineRuleError(
             code="invalid_time_zone",

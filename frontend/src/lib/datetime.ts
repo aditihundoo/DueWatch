@@ -1,4 +1,5 @@
 import type { DashboardItem, Deadline, DeadlineKind } from "./types";
+import { normalizeTimeZone } from "./timeZones";
 
 export const DAY_MS = 86_400_000;
 
@@ -108,8 +109,12 @@ export function formatTimeInput(value: string | null | undefined): string {
 }
 
 export function isValidTimeZone(timeZone: string): boolean {
+  const normalized = normalizeTimeZone(timeZone);
+  if (!normalized) {
+    return false;
+  }
   try {
-    new Intl.DateTimeFormat("en-US", { timeZone }).format(new Date(0));
+    new Intl.DateTimeFormat("en-US", { timeZone: normalized }).format(new Date(0));
     return true;
   } catch {
     return false;
@@ -118,7 +123,7 @@ export function isValidTimeZone(timeZone: string): boolean {
 
 export function getZonedParts(date: Date, timeZone: string): ZonedParts {
   const formatter = new Intl.DateTimeFormat("en-GB", {
-    timeZone,
+    timeZone: normalizeTimeZone(timeZone),
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
@@ -167,11 +172,13 @@ export function formatOffset(offsetMinutes: number): string {
 }
 
 export function formatZoneLabel(timeZone: string, instant?: Date): string {
-  return instant ? `${timeZone} (${formatOffset(getOffsetMinutes(instant, timeZone))})` : timeZone;
+  const zone = normalizeTimeZone(timeZone);
+  return instant ? `${zone} (${formatOffset(getOffsetMinutes(instant, zone))})` : zone;
 }
 
 export function formatZonePair(timeZone: string, instant: Date): string {
-  return `${timeZone}, ${formatOffset(getOffsetMinutes(instant, timeZone))}`;
+  const zone = normalizeTimeZone(timeZone);
+  return `${zone}, ${formatOffset(getOffsetMinutes(instant, zone))}`;
 }
 
 export function parseInstant(value: string | Date | null | undefined): Date | null {
@@ -249,7 +256,7 @@ export function resolveWallTime(input: {
   time?: string | null;
   timeZone: string;
 }): WallTimeResolution {
-  const timeZone = input.timeZone.trim();
+  const timeZone = normalizeTimeZone(input.timeZone);
   if (!timeZone || !isValidTimeZone(timeZone)) {
     return { status: "invalid" };
   }
@@ -336,7 +343,7 @@ export function formatDeadlineSource(deadline: Deadline, instantOverride?: Date 
   const instant = instantOverride ?? parseInstant(deadline.utc_instant);
   const dateText = formatWallDate(deadline.local_year, deadline.local_month, deadline.local_day);
   const timeText = formatTimeInput(deadline.local_time);
-  const zone = deadline.time_zone;
+  const zone = deadline.time_zone ? normalizeTimeZone(deadline.time_zone) : null;
   const zoneLabel = zone
     ? formatZoneLabel(zone, instant ?? undefined)
     : "source time zone unavailable";

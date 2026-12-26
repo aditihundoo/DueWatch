@@ -1,3 +1,5 @@
+import { normalizeTimeZone } from "../../lib/timeZones";
+
 export interface TimeZoneOption {
   label: string;
   value: string;
@@ -24,31 +26,6 @@ function supportedTimeZones(): string[] {
   }
 }
 
-function isIntlSupportedTimeZone(zone: string): boolean {
-  try {
-    new Intl.DateTimeFormat("en-US", { timeZone: zone });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function indiaTimeZone(supported: readonly string[]): string {
-  if (supported.includes("Asia/Kolkata")) {
-    return "Asia/Kolkata";
-  }
-  if (supported.includes("Asia/Calcutta")) {
-    return "Asia/Calcutta";
-  }
-  if (isIntlSupportedTimeZone("Asia/Kolkata")) {
-    return "Asia/Kolkata";
-  }
-  if (isIntlSupportedTimeZone("Asia/Calcutta")) {
-    return "Asia/Calcutta";
-  }
-  return "Asia/Kolkata";
-}
-
 function parseTimeZone(zone: string): ParsedTimeZone {
   const parts = zone.split("/");
   if (parts.length < 2) {
@@ -62,31 +39,28 @@ function parseTimeZone(zone: string): ParsedTimeZone {
 }
 
 export function formatTimeZoneCityLabel(zone: string): string {
-  const { city, region } = parseTimeZone(zone);
+  const { city, region } = parseTimeZone(normalizeTimeZone(zone));
   return region ? `${city} (${region})` : city;
 }
 
-function commonTimeZoneOptionsFor(supported: readonly string[]): TimeZoneOption[] {
-  const india = indiaTimeZone(supported);
+export function commonTimeZoneOptions(): TimeZoneOption[] {
   return [
     { label: "UTC", value: "Etc/UTC" },
     { label: "GMT", value: "Etc/UTC" },
     { label: "Anywhere on Earth (UTC\u221212)", value: "Etc/GMT+12" },
     { label: "Central European, CET/CEST", value: "Europe/Madrid" },
     { label: "UK time", value: "Europe/London" },
-    { label: "India, IST", value: india },
+    { label: "India, IST", value: "Asia/Kolkata" },
   ];
 }
 
-function cityTimeZoneOptionsFor(
-  common: readonly TimeZoneOption[],
-  supported: readonly string[],
-): TimeZoneOption[] {
-  const commonValues = new Set(common.map((option) => option.value));
+export function cityTimeZoneOptions(common: readonly TimeZoneOption[]): TimeZoneOption[] {
+  const commonValues = new Set(common.map((option) => normalizeTimeZone(option.value)));
   const seen = new Set<string>();
-  return supported
+  return supportedTimeZones()
+    .map((zone) => normalizeTimeZone(zone))
     .filter((zone) => {
-      if (commonValues.has(zone) || seen.has(zone)) {
+      if (!zone || commonValues.has(zone) || seen.has(zone)) {
         return false;
       }
       seen.add(zone);
@@ -102,16 +76,9 @@ function cityTimeZoneOptionsFor(
     .map(({ zone }) => ({ label: formatTimeZoneCityLabel(zone), value: zone }));
 }
 
-export function commonTimeZoneOptions(): TimeZoneOption[] {
-  return commonTimeZoneOptionsFor(supportedTimeZones());
-}
-
-export function cityTimeZoneOptions(common: readonly TimeZoneOption[]): TimeZoneOption[] {
-  return cityTimeZoneOptionsFor(common, supportedTimeZones());
-}
-
 export function buildTimeZoneOptions(): { common: TimeZoneOption[]; cities: TimeZoneOption[] } {
-  const supported = supportedTimeZones();
-  const common = commonTimeZoneOptionsFor(supported);
-  return { common, cities: cityTimeZoneOptionsFor(common, supported) };
+  const common = commonTimeZoneOptions();
+  return { common, cities: cityTimeZoneOptions(common) };
 }
+
+export { normalizeTimeZone };

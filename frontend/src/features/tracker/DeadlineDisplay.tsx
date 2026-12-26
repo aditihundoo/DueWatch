@@ -9,6 +9,7 @@ import {
   parseInstant,
   formatTimeInput,
 } from "../../lib/datetime";
+import { normalizeTimeZone } from "../../lib/timeZones";
 import { confirmedBadgeClass, dateOnlyBadgeClass, suggestedBadgeClass } from "../../lib/styles";
 import type { Deadline } from "../../lib/types";
 
@@ -16,10 +17,11 @@ function sourceZonePart(deadline: Deadline, instant: Date | null): string | null
   if (!deadline.time_zone) {
     return null;
   }
+  const zone = normalizeTimeZone(deadline.time_zone);
   if (instant) {
-    return formatZoneLabel(deadline.time_zone, instant);
+    return formatZoneLabel(zone, instant);
   }
-  return deadline.time_zone;
+  return zone;
 }
 
 export function DeadlineBadges({ deadline }: { deadline: Deadline }) {

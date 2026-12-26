@@ -8,6 +8,7 @@ import {
   resolveWallTime,
   type WallTimeResolution,
 } from "../../lib/datetime";
+import { normalizeTimeZone } from "../../lib/timeZones";
 import type { Deadline, DeadlineKind, TimeDisambiguation } from "../../lib/types";
 import type { DeadlinePayload } from "./trackerApi";
 
@@ -41,7 +42,7 @@ export function deadlineToDraft(deadline: Deadline): DeadlineDraft {
         ? ""
         : formatWallDateKey(deadline.local_year, deadline.local_month, deadline.local_day),
     time: formatTimeInput(deadline.local_time),
-    timeZone: deadline.time_zone ?? "",
+    timeZone: normalizeTimeZone(deadline.time_zone ?? ""),
     confirmed: deadline.state === "confirmed",
     disambiguation: "",
     sourceSnippet: deadline.source_snippet,
@@ -73,7 +74,7 @@ export function evaluateDeadlineDraft(
   }
   const normalizedTime = rawTime ? formatTimeInput(rawTime) : null;
 
-  const zone = draft.timeZone.trim();
+  const zone = normalizeTimeZone(draft.timeZone);
   let zoneValid = false;
   if (!zone) {
     errors.push("Source time zone is required.");
@@ -94,7 +95,7 @@ export function evaluateDeadlineDraft(
       initial.local_month === dateParts.month &&
       initial.local_day === dateParts.day &&
       formatTimeInput(initial.local_time) === (normalizedTime ?? "") &&
-      (initial.time_zone ?? "") === zone;
+      normalizeTimeZone(initial.time_zone ?? "") === zone;
 
     resolution = resolveWallTime({
       year: dateParts.year,

@@ -44,6 +44,38 @@ def test_invalid_calendar_dates_are_rejected(year: int | None, month: int, day: 
     assert exc_info.value.code == "invalid_calendar_date"
 
 
+@pytest.mark.parametrize(
+    ("legacy", "current"),
+    [
+        ("Asia/Calcutta", "Asia/Kolkata"),
+        ("Asia/Saigon", "Asia/Ho_Chi_Minh"),
+        ("Asia/Katmandu", "Asia/Kathmandu"),
+        ("Asia/Rangoon", "Asia/Yangon"),
+        ("Europe/Kiev", "Europe/Kyiv"),
+        ("Africa/Asmera", "Africa/Asmara"),
+        ("America/Buenos_Aires", "America/Argentina/Buenos_Aires"),
+        ("America/Catamarca", "America/Argentina/Catamarca"),
+        ("America/Coral_Harbour", "America/Atikokan"),
+        ("America/Cordoba", "America/Argentina/Cordoba"),
+        ("America/Godthab", "America/Nuuk"),
+        ("America/Indianapolis", "America/Indiana/Indianapolis"),
+        ("America/Jujuy", "America/Argentina/Jujuy"),
+        ("America/Louisville", "America/Kentucky/Louisville"),
+        ("America/Mendoza", "America/Argentina/Mendoza"),
+        ("Atlantic/Faeroe", "Atlantic/Faroe"),
+        ("Pacific/Enderbury", "Pacific/Kanton"),
+        ("Pacific/Ponape", "Pacific/Pohnpei"),
+        ("Pacific/Truk", "Pacific/Chuuk"),
+        ("UTC", "Etc/UTC"),
+        ("GMT", "Etc/UTC"),
+    ],
+)
+def test_legacy_browser_time_zone_aliases_normalize_to_current_names(
+    legacy: str, current: str
+) -> None:
+    assert normalize_time_zone(legacy) == current
+
+
 def test_iana_time_zone_validation_and_aoe_flag() -> None:
     assert normalize_time_zone("  Europe/London  ") == "Europe/London"
     assert normalize_time_zone("") is None
@@ -60,6 +92,19 @@ def test_iana_time_zone_validation_and_aoe_flag() -> None:
     with pytest.raises(DeadlineRuleError) as exc_info:
         normalize_time_zone("A" * 65)
     assert exc_info.value.code == "invalid_time_zone"
+
+
+def test_resolve_deadline_normalizes_calcutta_to_kolkata() -> None:
+    resolved = resolve_deadline(
+        local_year=2031,
+        local_month=12,
+        local_day=27,
+        local_time=time(12, 30),
+        time_zone="Asia/Calcutta",
+        state="confirmed",
+    )
+    assert resolved.time_zone == "Asia/Kolkata"
+    assert resolved.utc_instant == datetime(2031, 12, 27, 7, 0, tzinfo=UTC)
 
 
 def test_date_only_deadline_uses_source_midnight_and_aoe_offsets() -> None:

@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { normalizeTimeZone } from "../lib/timeZones";
 import { buildTimeZoneOptions, formatTimeZoneCityLabel } from "../features/tracker/timeZones";
 import { inputClass } from "../lib/styles";
 
@@ -17,20 +18,22 @@ export function TimeZoneSelect({
   disabled?: boolean;
   ariaDescribedBy?: string;
 }) {
+  const normalizedValue = normalizeTimeZone(value);
   const { common, cities } = useMemo(() => buildTimeZoneOptions(), []);
   const knownValues = useMemo(
     () =>
       new Set([...common.map((option) => option.value), ...cities.map((option) => option.value)]),
     [common, cities],
   );
-  const savedMissing = value && !knownValues.has(value) ? value : null;
+  const savedMissing =
+    normalizedValue && !knownValues.has(normalizedValue) ? normalizedValue : null;
 
   return (
     <div>
       <select
         id={id}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
+        value={normalizedValue}
+        onChange={(event) => onChange(normalizeTimeZone(event.target.value))}
         disabled={disabled}
         aria-describedby={ariaDescribedBy}
         className={className}
@@ -56,7 +59,7 @@ export function TimeZoneSelect({
           ))}
         </optgroup>
       </select>
-      {!value ? (
+      {!normalizedValue ? (
         <p className="mt-1 text-xs leading-relaxed text-stone-600 dark:text-stone-400">
           Please choose a time zone.
         </p>

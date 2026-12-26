@@ -554,6 +554,22 @@ def test_update_user_time_zone_validates_normalizes_and_persists() -> None:
     assert session.commits == 1
     assert session.refreshed == [user]
 
+    normalized_user = User(
+        id=uuid4(),
+        google_sub="google-sub-2",
+        email="kal@example.test",
+        display_name="Kal",
+        time_zone=None,
+    )
+    normalized_session = _FakeUserSession(normalized_user)
+    update_user_time_zone(
+        normalized_session,  # type: ignore[arg-type]
+        user_id=normalized_user.id,
+        time_zone="Asia/Calcutta",
+    )
+    assert normalized_user.time_zone == "Asia/Kolkata"
+    assert normalized_session.commits == 1
+
     for invalid in ("Mars/Olympus", "", "   ", "x" * 65):
         with pytest.raises(AuthError) as exc_info:
             update_user_time_zone(

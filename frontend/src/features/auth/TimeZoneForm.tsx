@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { apiPatch } from "../../lib/api";
 import { formatZoneLabel, isValidTimeZone } from "../../lib/datetime";
+import { normalizeTimeZone } from "../../lib/timeZones";
 import { labelClass } from "../../lib/styles";
 import { useWakeupNotice } from "../../lib/useWakeup";
 import { ErrorAlert, ServerWakeupBanner } from "../../components/Feedback";
@@ -13,7 +14,7 @@ export function TimeZoneForm() {
   const queryClient = useQueryClient();
   const meQuery = useMeQuery();
   const me = meQuery.data ?? null;
-  const savedTimeZone = me?.time_zone ?? "";
+  const savedTimeZone = normalizeTimeZone(me?.time_zone ?? "");
   const [draftTimeZone, setDraftTimeZone] = useState<string | null>(null);
   const timeZone = draftTimeZone ?? savedTimeZone;
   const [formError, setFormError] = useState<string | null>(null);
@@ -22,7 +23,7 @@ export function TimeZoneForm() {
   const mutation = useMutation({
     mutationFn: (value: string) => apiPatch<MeResponse>("/api/v1/me", { time_zone: value }),
     onSuccess: async (updated, submittedValue) => {
-      const savedZone = updated.time_zone ?? submittedValue;
+      const savedZone = normalizeTimeZone(updated.time_zone ?? submittedValue);
       await queryClient.cancelQueries({ queryKey: ME_QUERY_KEY });
       queryClient.setQueryData<MeResponse | null>(ME_QUERY_KEY, (previous) => ({
         ...(previous ?? updated),
@@ -42,7 +43,7 @@ export function TimeZoneForm() {
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setSavedMessage(null);
-    const candidate = timeZone.trim();
+    const candidate = normalizeTimeZone(timeZone);
     if (!candidate) {
       setFormError("Please choose a time zone.");
       return;
@@ -55,7 +56,7 @@ export function TimeZoneForm() {
     mutation.mutate(candidate);
   }
 
-  const currentZone = me?.time_zone ?? null;
+  const currentZone = me?.time_zone ? normalizeTimeZone(me.time_zone) : null;
   const error = formError ?? (mutation.isError ? mutation.error : null);
 
   return (

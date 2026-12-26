@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { ApiError, apiGet } from "../../lib/api";
+import { normalizeTimeZone } from "../../lib/timeZones";
 import type { MeResponse } from "../../lib/types";
 
 export const ME_QUERY_KEY = ["me"] as const;
@@ -26,12 +27,13 @@ export function useMeQuery() {
 
 export function browserTimeZone(): string {
   try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+    return normalizeTimeZone(zone);
   } catch {
-    return "UTC";
+    return normalizeTimeZone("UTC");
   }
 }
 
 export function effectiveUserTimeZone(me: MeResponse | null | undefined): string {
-  return me?.time_zone || browserTimeZone();
+  return normalizeTimeZone(me?.time_zone || browserTimeZone());
 }

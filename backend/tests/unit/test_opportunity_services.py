@@ -515,6 +515,22 @@ def test_create_deadline_validates_ownership_kind_and_dst() -> None:
     assert session.added == [created]
     assert session.commits == 1
 
+    indian = create_deadline(
+        FakeSession(scalar_results=[opportunity]),  # type: ignore[arg-type]
+        user_id=USER_ID,
+        opportunity_id=opportunity.id,
+        kind="opens",
+        local_year=2031,
+        local_month=12,
+        local_day=27,
+        local_time=time(12, 30),
+        time_zone="Asia/Calcutta",
+        state="confirmed",
+        source_snippet="Deadline",
+    )
+    assert indian.time_zone == "Asia/Kolkata"
+    assert indian.utc_instant == datetime(2031, 12, 27, 7, 0, tzinfo=UTC)
+
     with pytest.raises(TrackerError) as exc_info:
         create_deadline(
             FakeSession(),  # type: ignore[arg-type]

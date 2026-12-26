@@ -3,6 +3,9 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DashboardItem, Deadline, MeResponse, Opportunity } from "../../lib/types";
+import { normalizeTimeZone } from "../../lib/timeZones";
+import { browserTimeZone, effectiveUserTimeZone } from "../auth/useMe";
+import { TimeZoneForm } from "../auth/TimeZoneForm";
 import { AddOpportunityPage } from "./AddOpportunityPage";
 import { DashboardPage } from "./DashboardPage";
 import { DeadlineFields } from "./DeadlineFields";
@@ -96,6 +99,111 @@ afterEach(() => {
 });
 
 describe("time zone select forms", () => {
+  it("normalizes Asia/Calcutta to Asia/Kolkata in saved values and browser defaults", () => {
+    expect(normalizeTimeZone("Asia/Calcutta")).toBe("Asia/Kolkata");
+    expect(effectiveUserTimeZone({ ...testMe, time_zone: "Asia/Calcutta" })).toBe("Asia/Kolkata");
+    vi.spyOn(Intl, "DateTimeFormat").mockImplementation(
+      (() =>
+        ({
+          resolvedOptions: () => ({ timeZone: "Asia/Calcutta" }),
+        }) as unknown as Intl.DateTimeFormat) as unknown as typeof Intl.DateTimeFormat,
+    );
+    expect(browserTimeZone()).toBe("Asia/Kolkata");
+  });
+
+  it("shows saved Asia/Calcutta in Settings as Asia/Kolkata and saves the current name", async () => {
+    const requests: Array<{ url: string; method: string; body: unknown }> = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const url = requestUrl(input);
+      const method = requestMethod(input, init);
+      const body = typeof init?.body === "string" ? (JSON.parse(init.body) as unknown) : undefined;
+      requests.push({ url, method, body });
+      if (url === "/api/v1/me" && method === "GET") {
+        return Promise.resolve(jsonResponse({ ...testMe, time_zone: "Asia/Calcutta" }));
+      }
+      if (url === "/api/v1/me" && method === "PATCH") {
+        return Promise.resolve(jsonResponse({ ...testMe, time_zone: "Asia/Kolkata" }));
+      }
+      return Promise.reject(new Error(`Unexpected request: ${method} ${url}`));
+    });
+
+    render(
+      <QueryClientProvider client={makeQueryClient()}>
+        <MemoryRouter>
+          <TimeZoneForm />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const select = screen.getByRole("combobox", { name: "Time zone" });
+    await waitFor(() => expect(select).toHaveValue("Asia/Kolkata"));
+    const india = within(select).getByRole("option", { name: "India, IST" });
+    expect(india).toHaveValue("Asia/Kolkata");
+    expect(screen.getByText(/Current saved time zone/).textContent).toContain("Asia/Kolkata");
+    expect(screen.queryByText(/Asia\/Calcutta/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save time zone" }));
+    await waitFor(() => {
+      const patch = requests.find(
+        (request) => request.url === "/api/v1/me" && request.method === "PATCH",
+      );
+      expect(patch).toBeDefined();
+      expect((patch?.body as { time_zone?: string }).time_zone).toBe("Asia/Kolkata");
+    });
+  });
+
+  it("normalizes an edited deadline saved as Asia/Calcutta to Asia/Kolkata", async () => {
+    const requests: Array<{ url: string; method: string; body: unknown }> = [];
+    const existing = makeDeadline({ id: "deadline-calcutta", time_zone: "Asia/Calcutta" });
+    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const url = requestUrl(input);
+      const method = requestMethod(input, init);
+      const body = typeof init?.body === "string" ? (JSON.parse(init.body) as unknown) : undefined;
+      requests.push({ url, method, body });
+      if (url === "/api/v1/deadlines/deadline-calcutta" && method === "PATCH") {
+        return Promise.resolve(jsonResponse({ ...existing, time_zone: "Asia/Kolkata" }));
+      }
+      return Promise.reject(new Error(`Unexpected request: ${method} ${url}`));
+    });
+
+    render(
+      <QueryClientProvider client={makeQueryClient()}>
+        <MemoryRouter>
+          <DeadlineSection
+            opportunityId="opp-1"
+            deadlines={[existing]}
+            userTimeZone="Asia/Kolkata"
+            isLoading={false}
+            error={null}
+            onRetry={vi.fn()}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit final deadline" }));
+    const zoneSelect = screen.getByLabelText(/Source time zone/);
+    expect(zoneSelect).toHaveValue("Asia/Kolkata");
+    const india = within(zoneSelect).getByRole("option", { name: "India, IST" });
+    expect(india).toHaveValue("Asia/Kolkata");
+    expect(within(zoneSelect).queryByRole("option", { name: /Calcutta/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() => {
+      expect(
+        requests.some(
+          (request) =>
+            request.url === "/api/v1/deadlines/deadline-calcutta" && request.method === "PATCH",
+        ),
+      ).toBe(true);
+    });
+    const patch = requests.find(
+      (request) =>
+        request.url === "/api/v1/deadlines/deadline-calcutta" && request.method === "PATCH",
+    );
+    expect((patch?.body as { time_zone?: string }).time_zone).toBe("Asia/Kolkata");
+  });
+
   it("saves the add-opportunity deadline with Europe/Madrid when Central European is chosen", async () => {
     const requests: Array<{ url: string; method: string; body: unknown }> = [];
     vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
