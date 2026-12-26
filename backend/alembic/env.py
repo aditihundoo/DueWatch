@@ -8,7 +8,11 @@ from alembic import context
 from app.core.config import get_settings
 from app.db import models  # noqa: F401  (registers all tables on Base.metadata)
 from app.db.base import Base
-from app.db.session import MIGRATION_ADVISORY_LOCK_KEY, _normalize_database_url
+from app.db.session import (
+    MIGRATION_ADVISORY_LOCK_KEY,
+    _normalize_database_url,
+    database_connect_args,
+)
 
 config = context.config
 
@@ -43,6 +47,7 @@ def run_migrations_online() -> None:
         section,
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
+        connect_args=database_connect_args(get_settings()),
     )
     with connectable.connect() as connection:
         context.configure(connection=connection, target_metadata=target_metadata)

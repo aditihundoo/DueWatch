@@ -100,6 +100,12 @@ Business logic lives in `domain` and `services`, with no framework imports in `d
 
 **Reminders:** defaults at 30, 14, 7, 3 and 1 days, editable per opportunity. Delivered via **Email (Brevo HTTPS API)** and **Web Push (VAPID / `pywebpush`)**. Do **not** describe email as reliable until tested in Phase 2 against real Gmail and Outlook inboxes (reporting Inbox vs. Spam). **Never send a backlog:** when a deadline is added, moved, or caught up after missed runs, skip elapsed offsets and send at most one reminder stating the **actual days left**. Deliver reminders starting at **09:00 in the user's time zone**, early enough to arrive before the deadline cutoff (keeping `00:00` in the source time zone as the cutoff for date-only deadlines).
 
+**Reminder delivery rules (Phase 2):**
+- If the user has no saved time zone, **hold reminders** (do not schedule or send them) and show a banner asking the user to set a time zone. **Never assume UTC.**
+- Remind only for **confirmed** deadlines, and never for archived opportunities or opportunities with status `submitted` or `closed`.
+- Users can turn each notification channel off independently; **every email includes clear instructions for turning email reminders off**.
+- Record each send attempt **before** dispatching to the provider and record the final outcome **after**, so a crash or overlapping tick cannot dispatch a duplicate. If the outcome is unknown (for example, a crash or timeout after dispatch), mark it as outcome-unknown (`failed` with `last_error_code=send_outcome_unknown`), do **not** retry automatically, and surface it to the user; only an explicit user-initiated retry may resend.
+
 **Calendar:** `.ics` feed per user with a revocable secret token at `/api/v1/calendar/{token}.ics`.
 
 **Optional / later (not blocking v1):** Telegram bot integration.
@@ -116,7 +122,7 @@ Requirements:
 - `deadlines` stores the local date, nullable time, nullable IANA zone, and a **nullable** computed UTC instant (`utc_instant` is `NULL` when year or time zone is unknown—never guessed). A date with no stated time must **not** be shown as having one. For reminders when the zone is known, treat date-only deadlines conservatively as `00:00` in the source time zone as the cutoff and say so in the UI. Deliver reminders from **09:00 in the user's time zone**, early enough to arrive before the deadline cutoff. "Anywhere on Earth" (`Etc/GMT+12`) is handled explicitly and flagged for confirmation.
 - `snapshots` stores normalised text and its hash. Keep only the last 5 per page to stay within storage; keep `changes` records (including diff snippets) permanently.
 - `push_subscriptions` stores endpoint, `p256dh`, `auth`, user agent label, failure count, and `revoked_at`/`disabled_at` for expired (`404`/`410`) endpoints.
-- `notifications` has a unique idempotency key, e.g. `(user_id, deadline_id, deadline_value, offset, channel)`, so re-runs never send duplicates and a moved deadline gets fresh reminders.
+- `notifications` has a unique idempotency key, e.g. `(user_id, deadline_id, deadline_value, offset, channel)`, so re-runs never send duplicates and a moved deadline gets fresh reminders. Each attempt is recorded before provider dispatch and its final outcome after; unknown outcomes are never auto-retried.
 - `jobs` has type, payload, idempotency/dedupe key, status, attempts, `run_after`, `locked_at`, `last_error`. Claim with `FOR UPDATE SKIP LOCKED`; recover stale locks; commit per job so progress survives restarts.
 - `scheduler_runs` records run timestamp, duration, and aggregate counts (`claimed`, `succeeded`, `failed`, `deferred`, `remaining`) with no PII or URLs, powering the UI's "last successful run" indicator.
 - `rate_limits` provides Postgres-backed sliding-window limits that survive Render restarts and cold starts.
@@ -173,7 +179,8 @@ LLM rules:
 ## 11. Scheduling and reliability
 
 - **GitHub Actions runs CI/CD only** — no scheduled app jobs on GitHub Actions.
-- A small **Cloudflare Worker with a Cron Trigger** (UTC schedule, e.g., hourly `5 * * * *`) sends an authenticated `POST` to `POST /api/v1/internal/tick` on Render.
+- A small **Cloudflare Worker with a Cron Trigger** (UTC schedule, e.g., hourly `5 * * * *`) sends an authenticated `POST` to `POST /api/v1/internal/tick` on Render. The Worker cron and authenticated tick are already live in Phase 0/1; Phase 2 extends them with job processing rather than adding a new scheduler.
+- **Startup database check:** on startup, wait for Postgres using a bounded connection timeout and a few retries so Neon can wake, then fail clearly (non-zero, without hanging); `/api/v1/health` remains DB-free.
 - Running hourly lets Render free web services spin down between runs (well under 750 hrs/mo) and keeps Neon compute well under 100 CU-hrs/mo.
 - `POST /api/v1/internal/tick` must be **small, resumable, and idempotent**:
   1. Recover stale job locks.

@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import get_settings
-from app.db.session import get_engine
+from app.db.session import get_engine, wait_for_database_ready
 from app.main import create_app
 
 
@@ -24,6 +24,8 @@ def test_ready_endpoint_connects_to_postgres(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setenv("DATABASE_URL", db_url)
     get_settings.cache_clear()
     get_engine.cache_clear()
+
+    wait_for_database_ready()
 
     client = TestClient(create_app())
     response = client.get("/api/v1/ready")

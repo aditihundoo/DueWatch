@@ -25,7 +25,7 @@ Operational notes for the free-tier deployment. Keep updated as phases ship.
 ## Database Migrations
 
 - Alembic owns the schema. Revision `0001_initial_schema` creates all 14 tables, composite ownership foreign keys, confirmation/date validity constraints, and an IANA time-zone trigger on `deadlines`.
-- Render's Free plan does **not** support pre-deploy commands (paid compute plans only; verified at https://render.com/docs/deploys#pre-deploy-command on 2026-12-24). The backend container therefore runs `alembic upgrade head` before starting Uvicorn; a failed migration exits the container and is visible in Render logs.
+- Render's Free plan does **not** support pre-deploy commands (paid compute plans only; verified at https://render.com/docs/deploys#pre-deploy-command on 2026-12-24). The backend container therefore runs a bounded Postgres startup wait with retries (so Neon can wake), then `alembic upgrade head`, then Uvicorn; a failed wait or migration exits non-zero and is visible in Render logs. Tune with `STARTUP_DB_CONNECT_TIMEOUT_SECONDS` (default 10s per attempt), `STARTUP_DB_MAX_ATTEMPTS` (default 3), and `STARTUP_DB_RETRY_DELAY_SECONDS` (default 2s).
 - Migrations acquire `pg_advisory_xact_lock` inside the migration transaction, so concurrent container starts serialize safely and the lock releases on commit/rollback. This works with Neon's transaction-pooled connections.
 - To apply migrations manually (for example locally with `DATABASE_URL` set), run from `backend`:
   ```bat
@@ -91,7 +91,7 @@ The Worker's `API_ORIGIN` var is in `scheduler/wrangler.toml`; store `SCHEDULER_
 ## Deployment Checklist
 
 1. **Neon:** Create a free Postgres project (no card). Copy the connection string and prefix it with `postgresql+psycopg://` for Render's `DATABASE_URL`.
-2. **Render:** Create a Free Docker Web Service from the repository with root directory `backend`, region Singapore, health check path `/api/v1/health`, and env vars `ENV=production`, `SCHEDULER_SECRET`, `DATABASE_URL`, `ALLOWED_ORIGINS=https://duewatch-djm.pages.dev`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI=https://duewatch-djm.pages.dev/api/v1/auth/google/callback`. Optionally set `PROXY_SHARED_SECRET` to the same random value as Pages. Each container start runs `alembic upgrade head` before Uvicorn (Free plan pre-deploy commands are paid-only).
+2. **Render:** Create a Free Docker Web Service from the repository with root directory `backend`, region Singapore, health check path `/api/v1/health`, and env vars `ENV=production`, `SCHEDULER_SECRET`, `DATABASE_URL`, `ALLOWED_ORIGINS=https://duewatch-djm.pages.dev`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI=https://duewatch-djm.pages.dev/api/v1/auth/google/callback`. Optionally set `PROXY_SHARED_SECRET` to the same random value as Pages. Each container start waits for Postgres with bounded retries, runs `alembic upgrade head`, then starts Uvicorn (Free plan pre-deploy commands are paid-only).
 3. **Cloudflare Pages:** Create the `duewatch` project and set `API_ORIGIN` to the Render origin (https://duewatch-api.onrender.com). For per-client auth rate limits, also set `PROXY_SHARED_SECRET` to the same secret as Render. Deploy manually from `frontend` with the commands above.
 4. **Cloudflare Worker (`scheduler/`):** Deploy from `scheduler` with the command above; confirm `API_ORIGIN` in `scheduler/wrangler.toml` and set `SCHEDULER_SECRET` with `npx --yes wrangler@4.176.2 secret put SCHEDULER_SECRET`.
 5. **Verify:**

@@ -31,6 +31,9 @@ class Settings(BaseSettings):
 
     database_url: str = ""
     scheduler_secret: str = ""
+    startup_db_connect_timeout_seconds: int = Field(default=10, ge=1, le=60)
+    startup_db_max_attempts: int = Field(default=3, ge=1, le=10)
+    startup_db_retry_delay_seconds: float = Field(default=2.0, ge=0, le=30)
     # Shared secret with the Pages Function proxy for signing the end-client IP
     # forwarded in X-Client-IP-Signature. Optional: when unset or blank, auth
     # rate limits fall back to the direct peer host instead of trusting headers.
