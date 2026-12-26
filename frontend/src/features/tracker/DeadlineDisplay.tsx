@@ -2,6 +2,7 @@ import {
   dateOnlyCutoffSentence,
   formatDateTimeInZone,
   formatDeadlineSource,
+  formatInstantInYourTime,
   formatWallDate,
   formatZoneLabel,
   formatZonePair,
@@ -81,7 +82,9 @@ export function DeadlinePrimary({
         <span className="block text-xs text-amber-900 dark:text-amber-200">
           {deadline.state === "suggested"
             ? "Awaiting your confirmation"
-            : "UTC cutoff unavailable — date or source time zone missing"}
+            : deadline.kind === "opens"
+              ? "Opens in your time zone unavailable — date or source time zone missing"
+              : "Deadline time unavailable — date or source time zone missing"}
         </span>
       ) : null}
     </span>
@@ -108,14 +111,17 @@ export function DeadlineCutoff({
   if (deadline.local_time !== null || !deadline.utc_instant) {
     return null;
   }
-  const sentence = dateOnlyCutoffSentence(deadline, userTimeZone);
+  const isOpens = deadline.kind === "opens";
+  const sentence = isOpens
+    ? formatInstantInYourTime(deadline.utc_instant, userTimeZone, ", ")
+    : dateOnlyCutoffSentence(deadline, userTimeZone);
   if (!sentence) {
     return null;
   }
   return (
     <span className="block rounded-md border border-stone-200 bg-stone-50 px-2.5 py-1.5 text-xs text-stone-800 dark:border-stone-700 dark:bg-stone-950 dark:text-stone-200">
       <span className="block text-[10px] font-semibold uppercase tracking-wide text-stone-600 dark:text-stone-400">
-        Effective cutoff in your time zone
+        {isOpens ? "Opens in your time zone" : "In your time zone"}
       </span>
       {sentence}
     </span>

@@ -245,7 +245,7 @@ export function AddOpportunityPage() {
               </h3>
               <span className={helperClass}>
                 Time zone is required on every deadline. Date-only deadlines use 00:00 in the source
-                zone as the cutoff.
+                zone as the start of the day.
               </span>
             </div>
             {deadlineRows.map((row, index) => (

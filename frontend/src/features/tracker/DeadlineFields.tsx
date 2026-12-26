@@ -4,10 +4,10 @@ import {
   formatZoneLabel,
   parseTimeValue,
 } from "../../lib/datetime";
+import { TimeZoneSelect } from "../../components/TimeZoneSelect";
 import { helperClass, inputClass, labelClass } from "../../lib/styles";
 import { DEADLINE_KINDS, type Deadline, type DeadlineKind } from "../../lib/types";
 import { evaluateDeadlineDraft, type DeadlineDraft } from "./deadlineDraft";
-import { COMMON_TIME_ZONES } from "./timeZones";
 
 export function DeadlineFields({
   value,
@@ -36,7 +36,6 @@ export function DeadlineFields({
   ) => {
     onChange({ ...value, ...patch, disambiguation: "" });
   };
-  const timeZoneListId = `${idPrefix}-time-zones`;
   const ambiguous = evaluation.resolution?.status === "ambiguous" ? evaluation.resolution : null;
   const nonexistent = evaluation.resolution?.status === "nonexistent";
   const savedChoice =
@@ -49,14 +48,16 @@ export function DeadlineFields({
       : null;
 
   let previewText: string | null = null;
+  let previewLabel = "Your time";
   if (evaluation.utc) {
-    if (value.time.trim() === "") {
-      previewText = `Effective cutoff in your time zone: ${dateOnlyCutoffText(
-        value.kind,
-        evaluation.utc,
-        userTimeZone,
-      )}`;
+    if (value.kind === "opens") {
+      previewLabel = "Opens in your time zone";
+      previewText = formatInstantInYourTime(evaluation.utc, userTimeZone, ", ");
+    } else if (value.time.trim() === "") {
+      previewLabel = "In your time zone";
+      previewText = dateOnlyCutoffText(value.kind, evaluation.utc, userTimeZone);
     } else {
+      previewLabel = "Your time";
       previewText = `In your time zone: ${formatInstantInYourTime(
         evaluation.utc,
         userTimeZone,
@@ -114,21 +115,11 @@ export function DeadlineFields({
           <label htmlFor={`${idPrefix}-time-zone`} className={labelClass}>
             Source time zone (required)
           </label>
-          <input
+          <TimeZoneSelect
             id={`${idPrefix}-time-zone`}
-            type="text"
-            list={timeZoneListId}
             value={value.timeZone}
-            onChange={(event) => updateSchedule({ timeZone: event.target.value })}
-            placeholder="e.g. Europe/London"
-            autoComplete="off"
-            className={inputClass}
+            onChange={(timeZone) => updateSchedule({ timeZone })}
           />
-          <datalist id={timeZoneListId}>
-            {COMMON_TIME_ZONES.map((zone) => (
-              <option key={zone} value={zone} />
-            ))}
-          </datalist>
         </div>
       </div>
 
@@ -156,7 +147,7 @@ export function DeadlineFields({
       {previewText ? (
         <p className="rounded-md border border-teal-200 bg-teal-50 px-3 py-2 text-sm text-teal-950 dark:border-teal-800 dark:bg-teal-950 dark:text-teal-100">
           <span className="block text-xs font-semibold uppercase tracking-wide">
-            {value.time.trim() === "" ? "Date-only cutoff" : "Your time"}
+            {previewLabel}
           </span>
           {previewText}
         </p>

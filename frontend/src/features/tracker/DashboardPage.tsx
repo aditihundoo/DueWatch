@@ -296,37 +296,6 @@ export function DashboardPage({ now }: { now?: Date }) {
                 </section>
               );
             })}
-            {(grouped.nowOpenEntries?.length ?? 0) > 0 ? (
-              <section
-                key="now-open"
-                aria-labelledby="group-now-open-heading"
-                className="space-y-2"
-              >
-                <div className="flex items-center justify-between rounded-md border border-teal-200 bg-teal-50 px-3 py-2 dark:border-teal-800 dark:bg-teal-950/60">
-                  <h2
-                    id="group-now-open-heading"
-                    className="text-sm font-semibold text-stone-900 dark:text-stone-100"
-                  >
-                    Now open
-                  </h2>
-                  <span
-                    aria-label={`${grouped.nowOpenEntries?.length ?? 0} ${(grouped.nowOpenEntries?.length ?? 0) === 1 ? "deadline" : "deadlines"}`}
-                    className="rounded-md border border-teal-300 bg-teal-100 px-2 py-0.5 text-xs font-semibold text-teal-900 dark:border-teal-800 dark:bg-teal-950 dark:text-teal-200"
-                  >
-                    {grouped.nowOpenEntries?.length ?? 0}
-                  </span>
-                </div>
-                <div className="space-y-2">
-                  {(grouped.nowOpenEntries ?? []).map((entry) => (
-                    <DashboardDeadlineRow
-                      key={`${entry.opportunity.id}-${entry.deadline.id}`}
-                      entry={entry}
-                      userTimeZone={userTimeZone}
-                    />
-                  ))}
-                </div>
-              </section>
-            ) : null}
             {grouped.noDeadlines.length > 0 ? (
               <section aria-labelledby="group-none-heading" className="space-y-2">
                 <div className="flex items-center justify-between rounded-md border border-stone-200 bg-stone-100/70 px-3 py-2 dark:border-stone-800 dark:bg-stone-900/60">

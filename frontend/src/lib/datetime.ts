@@ -351,11 +351,12 @@ export function formatDeadlineSource(deadline: Deadline, instantOverride?: Date 
   return `Source date: ${dateText} \u00b7 source time zone unavailable`;
 }
 
-export type UrgencyGroupId = "overdue" | "week" | "month" | "later" | "now-open";
+export type UrgencyGroupId = "overdue" | "week" | "now-open" | "month" | "later";
 
 export const URGENCY_GROUPS: ReadonlyArray<{ id: UrgencyGroupId; label: string }> = [
   { id: "overdue", label: "Overdue" },
   { id: "week", label: "Next 7 days" },
+  { id: "now-open", label: "Now open" },
   { id: "month", label: "Next 30 days" },
   { id: "later", label: "Later" },
 ];
@@ -384,7 +385,7 @@ export function classifyDeadline(
   if (diffMs < 0) {
     // Past date: "overdue" for most kinds, but "Now open" for opens
     if (kind === "opens") {
-      return "now-open" as UrgencyGroupId;
+      return "now-open";
     }
     return "overdue";
   }
@@ -436,12 +437,11 @@ export function groupDashboardItems(
   const groups: Record<UrgencyGroupId, DashboardEntry[]> = {
     overdue: [],
     week: [],
+    "now-open": [],
     month: [],
     later: [],
-    "now-open": [],
   };
   const noDeadlines: DashboardItem[] = [];
-  const nowOpenIds = new Set<string>();
 
   for (const opportunity of items) {
     if (opportunity.deadlines.length === 0) {
@@ -450,21 +450,7 @@ export function groupDashboardItems(
     }
     for (const deadline of opportunity.deadlines) {
       const group = classifyDeadline(deadline.utc_instant, now, deadline.kind);
-      if (group === "now-open") {
-        nowOpenIds.add(deadline.id);
-      } else {
-        groups[group].push({ opportunity, deadline });
-      }
-    }
-  }
-
-  // Gather now-open entries
-  const nowOpenEntries: DashboardEntry[] = [];
-  for (const opportunity of items) {
-    for (const deadline of opportunity.deadlines) {
-      if (nowOpenIds.has(deadline.id)) {
-        nowOpenEntries.push({ opportunity, deadline });
-      }
+      groups[group].push({ opportunity, deadline });
     }
   }
 
@@ -487,7 +473,7 @@ export function groupDashboardItems(
   return {
     groups,
     noDeadlines,
-    nowOpenEntries: nowOpenEntries.length > 0 ? nowOpenEntries : undefined,
+    nowOpenEntries: groups["now-open"].length > 0 ? groups["now-open"] : undefined,
   };
 }
 
