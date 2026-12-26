@@ -84,8 +84,44 @@ describe("DueWatch shell and auth", () => {
     expect(await screen.findByText("API reachable")).toBeInTheDocument();
     expect(screen.getByText(/Running DueWatch v0\.1\.0/)).toBeInTheDocument();
     expect(await screen.findByText(/Signed out/)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     const signInLink = screen.getByRole("link", { name: /Sign in with Google/ });
     expect(signInLink).toHaveAttribute("href", "/api/v1/auth/google/start");
+  });
+
+  it("shows a friendly retry message for an OAuth error code on the home page", async () => {
+    window.history.pushState({}, "", "/?auth_error=invalid_oauth_state");
+    mockApi({
+      health: () => jsonResponse({ status: "ok", app_name: "DueWatch", version: "0.1.0" }),
+      me: unauthorized,
+    });
+
+    renderApp();
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Please try again");
+    expect(alert).not.toHaveTextContent("invalid_oauth_state");
+    const tryAgain = screen.getByRole("link", { name: "Try again" });
+    expect(tryAgain).toHaveAttribute("href", "/api/v1/auth/google/start");
+    expect(await screen.findByText(/Signed out/)).toBeInTheDocument();
+  });
+
+  it("uses a fixed friendly message for an unknown OAuth error code", async () => {
+    window.history.pushState({}, "", "/?auth_error=unexpected_internal_code");
+    mockApi({
+      health: () => jsonResponse({ status: "ok", app_name: "DueWatch", version: "0.1.0" }),
+      me: unauthorized,
+    });
+
+    renderApp();
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Sign-in could not be completed. Please try again.");
+    expect(alert).not.toHaveTextContent("unexpected_internal_code");
+    expect(screen.getByRole("link", { name: "Try again" })).toHaveAttribute(
+      "href",
+      "/api/v1/auth/google/start",
+    );
   });
 
   it("shows server waking up state on 503 responses", async () => {

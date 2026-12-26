@@ -5,14 +5,31 @@ from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.services.auth import OAUTH_FLOW_COOKIE, OAUTH_FLOW_COOKIE_PATH, AuthError
+from app.api.oauth_cookies import clear_oauth_flow_cookie
+from app.services.auth import AuthError
 from app.services.opportunities import TrackerError
 
 logger = logging.getLogger(__name__)
+
+OAUTH_CALLBACK_PATH = "/api/v1/auth/google/callback"
+OAUTH_CALLBACK_PUBLIC_ERROR_CODES = frozenset(
+    {
+        "account_conflict",
+        "auth_rate_limited",
+        "auth_unavailable",
+        "google_oauth_not_configured",
+        "google_signin_cancelled",
+        "google_signin_failed",
+        "invalid_google_token",
+        "invalid_oauth_callback",
+        "invalid_oauth_state",
+    }
+)
+OAUTH_CALLBACK_FALLBACK_ERROR_CODE = "signin_failed"
 
 
 class ErrorResponse(BaseModel):
@@ -37,24 +54,32 @@ class AppError(Exception):
         self.details = details
 
 
+def _oauth_callback_error_redirect(request: Request, code: str) -> RedirectResponse:
+    public_code = (
+        code if code in OAUTH_CALLBACK_PUBLIC_ERROR_CODES else OAUTH_CALLBACK_FALLBACK_ERROR_CODE
+    )
+    response = RedirectResponse(
+        url=f"/?auth_error={public_code}",
+        status_code=302,
+        headers={"Cache-Control": "no-store"},
+    )
+    clear_oauth_flow_cookie(response, state=request.query_params.get("state"))
+    return response
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(AuthError)
-    async def handle_auth_error(request: Request, exc: AuthError) -> JSONResponse:
+    async def handle_auth_error(
+        request: Request, exc: AuthError
+    ) -> JSONResponse | RedirectResponse:
+        if request.url.path == OAUTH_CALLBACK_PATH:
+            return _oauth_callback_error_redirect(request, exc.code)
         body = ErrorResponse(code=exc.code, message=exc.message, details=None)
-        response = JSONResponse(
+        return JSONResponse(
             status_code=exc.status_code,
             content=body.model_dump(),
             headers={"Cache-Control": "no-store"},
         )
-        if request.url.path == "/api/v1/auth/google/callback":
-            response.delete_cookie(
-                key=OAUTH_FLOW_COOKIE,
-                path=OAUTH_FLOW_COOKIE_PATH,
-                secure=True,
-                httponly=True,
-                samesite="lax",
-            )
-        return response
 
     @app.exception_handler(AppError)
     async def handle_app_error(_request: Request, exc: AppError) -> JSONResponse:
@@ -99,8 +124,12 @@ def register_exception_handlers(app: FastAPI) -> None:
         return JSONResponse(status_code=422, content=body.model_dump())
 
     @app.exception_handler(Exception)
-    async def handle_unexpected_error(_request: Request, exc: Exception) -> JSONResponse:
+    async def handle_unexpected_error(
+        request: Request, exc: Exception
+    ) -> JSONResponse | RedirectResponse:
         logger.error("Unhandled exception type=%s", type(exc).__name__)
+        if request.url.path == OAUTH_CALLBACK_PATH:
+            return _oauth_callback_error_redirect(request, OAUTH_CALLBACK_FALLBACK_ERROR_CODE)
         body = ErrorResponse(
             code="internal_error",
             message="An unexpected error occurred.",

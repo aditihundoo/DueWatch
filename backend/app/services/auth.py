@@ -43,6 +43,7 @@ CSRF_COOKIE = "duewatch_csrf"
 CSRF_HEADER = "X-CSRF-Token"
 OAUTH_FLOW_COOKIE = "duewatch_oauth_flow"
 OAUTH_FLOW_COOKIE_PATH = "/api/v1/auth/google"
+OAUTH_FLOW_COOKIE_NAME_CONTEXT = "duewatch-oauth-flow-cookie-v1:"
 PROXY_CLIENT_IP_HEADER = "X-Client-IP"
 PROXY_CLIENT_IP_SIGNATURE_HEADER = "X-Client-IP-Signature"
 PROXY_CLIENT_IP_SIGNATURE_CONTEXT = "duewatch-proxy-client-ip-v1:"
@@ -78,6 +79,13 @@ class AuthError(Exception):
 class LoginFlow:
     authorization_url: str
     cookie_value: str
+    cookie_name: str
+
+
+def oauth_flow_cookie_name(state: str) -> str:
+    """Return a per-flow cookie name so concurrent tabs do not overwrite each other."""
+    digest = hashlib.sha256(f"{OAUTH_FLOW_COOKIE_NAME_CONTEXT}{state}".encode()).hexdigest()
+    return f"{OAUTH_FLOW_COOKIE}_{digest[:16]}"
 
 
 @dataclass(frozen=True)
@@ -275,7 +283,11 @@ def create_login_flow(
         client_secret=config.client_secret,
         expires_at=current_time + OAUTH_FLOW_TTL,
     )
-    return LoginFlow(authorization_url=authorization_url, cookie_value=cookie_value)
+    return LoginFlow(
+        authorization_url=authorization_url,
+        cookie_value=cookie_value,
+        cookie_name=oauth_flow_cookie_name(state),
+    )
 
 
 def sign_proxy_client_ip(secret: str, client_ip: str) -> str:

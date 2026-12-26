@@ -33,7 +33,13 @@ from app.core.config import get_settings
 from app.db.session import _normalize_database_url, get_engine
 from app.domain.auth import GoogleIdentity, pkce_challenge
 from app.main import create_app
-from app.services.auth import AuthError, enforce_auth_rate_limit, sign_proxy_client_ip
+from app.services.auth import (
+    OAUTH_FLOW_COOKIE,
+    AuthError,
+    enforce_auth_rate_limit,
+    oauth_flow_cookie_name,
+    sign_proxy_client_ip,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -146,14 +152,14 @@ class FakeGoogleAdapter:
         )
         self.exchange_error = exchange_error
         self.validation_error = validation_error
-        self.expected_nonce: str | None = None
-        self.expected_challenge: str | None = None
+        self.expected_nonces: set[str] = set()
+        self.expected_challenges: set[str] = set()
         self.seen_code: str | None = None
         self.seen_verifier: str | None = None
 
     def authorization_url(self, *, state: str, nonce: str, code_challenge: str) -> str:
-        self.expected_nonce = nonce
-        self.expected_challenge = code_challenge
+        self.expected_nonces.add(nonce)
+        self.expected_challenges.add(code_challenge)
         query = urlencode(
             {
                 "client_id": CLIENT_ID,
@@ -171,8 +177,7 @@ class FakeGoogleAdapter:
     def exchange_code(self, *, code: str, code_verifier: str) -> str:
         if self.exchange_error:
             raise GoogleTokenExchangeError("simulated google exchange failure")
-        assert self.expected_challenge is not None
-        assert pkce_challenge(code_verifier) == self.expected_challenge
+        assert pkce_challenge(code_verifier) in self.expected_challenges
         assert 43 <= len(code_verifier) <= 128
         self.seen_code = code
         self.seen_verifier = code_verifier
@@ -182,8 +187,7 @@ class FakeGoogleAdapter:
         if self.validation_error:
             raise GoogleTokenValidationError("simulated google validation failure")
         assert id_token == "fake-google-id-token"
-        assert self.expected_nonce is not None
-        assert nonce == self.expected_nonce
+        assert nonce in self.expected_nonces
         return self.identity
 
 
@@ -202,13 +206,14 @@ def _start_login(client: TestClient, adapter: FakeGoogleAdapter) -> tuple[str, s
     assert response.status_code == 302
     location = response.headers["location"]
     query = parse_qs(urlparse(location).query)
+    state = query["state"][0]
     assert query["redirect_uri"] == [REDIRECT_URI]
     assert query["client_id"] == [CLIENT_ID]
     assert query["code_challenge_method"] == ["S256"]
     flow_cookies = [
         header
         for header in _set_cookie_headers(response)
-        if header.startswith("duewatch_oauth_flow=")
+        if header.startswith(f"{oauth_flow_cookie_name(state)}=")
     ]
     assert len(flow_cookies) == 1
     lowered = flow_cookies[0].lower()
@@ -217,7 +222,7 @@ def _start_login(client: TestClient, adapter: FakeGoogleAdapter) -> tuple[str, s
     assert "samesite=lax" in lowered
     assert "path=/api/v1/auth/google" in lowered
     assert adapter.seen_code is None
-    return location, query["state"][0]
+    return location, state
 
 
 def _complete_login(
@@ -246,7 +251,7 @@ def _login(
     assert response.status_code == 302
     assert response.headers["location"] == "/"
     headers = _set_cookie_headers(response)
-    flow_headers = [header for header in headers if header.startswith("duewatch_oauth_flow=")]
+    flow_headers = [header for header in headers if header.startswith(f"{OAUTH_FLOW_COOKIE}_")]
     session_headers = [header for header in headers if header.startswith("duewatch_session=")]
     csrf_headers = [header for header in headers if header.startswith("duewatch_csrf=")]
     assert len(session_headers) == 1
@@ -270,7 +275,7 @@ def test_login_creates_user_session_and_me_returns_only_that_user(
 ) -> None:
     adapter = FakeGoogleAdapter()
     with _client(adapter) as client:
-        _login(client, adapter)
+        response = _login(client, adapter)
 
         assert adapter.seen_code == "google-auth-code"
         assert adapter.identity.email == "ada@example.test"
@@ -278,7 +283,13 @@ def test_login_creates_user_session_and_me_returns_only_that_user(
         csrf_token = client.cookies.get("duewatch_csrf")
         assert session_token
         assert csrf_token
-        assert client.cookies.get("duewatch_oauth_flow") in (None, "")
+        flow_header = next(
+            header
+            for header in _set_cookie_headers(response)
+            if header.startswith(f"{OAUTH_FLOW_COOKIE}_")
+        )
+        flow_cookie_name = flow_header.split("=", 1)[0]
+        assert client.cookies.get(flow_cookie_name) in (None, "")
 
         me_response = client.get("/api/v1/me")
         assert me_response.status_code == 200
@@ -496,44 +507,124 @@ def test_cross_user_me_is_scoped_to_each_session(auth_env: None) -> None:
         assert me_a.json()["id"] != me_b.json()["id"]
 
 
-def test_invalid_state_and_google_errors_clear_flow_cookie_without_session(
+def test_invalid_state_and_google_errors_redirect_without_session(
     auth_env: None, engine: Engine
 ) -> None:
     adapter = FakeGoogleAdapter()
     with _client(adapter) as client:
-        _start_login(client, adapter)
+        _, started_state = _start_login(client, adapter)
+        started_cookie_name = oauth_flow_cookie_name(started_state)
         bad_state = client.get(
             "/api/v1/auth/google/callback",
             params={"code": "code", "state": "wrong-state"},
             follow_redirects=False,
         )
-        assert bad_state.status_code == 400
-        assert bad_state.json()["code"] == "invalid_oauth_state"
+        assert bad_state.status_code == 302
+        assert bad_state.headers["location"] == "/?auth_error=invalid_oauth_state"
+        assert bad_state.headers["cache-control"] == "no-store"
+        wrong_cookie_name = oauth_flow_cookie_name("wrong-state")
         assert any(
-            header.startswith("duewatch_oauth_flow=") and "max-age=0" in header.lower()
+            header.startswith(f"{wrong_cookie_name}=") and "max-age=0" in header.lower()
             for header in _set_cookie_headers(bad_state)
         )
+        assert client.cookies.get(started_cookie_name)
         assert client.get("/api/v1/me").status_code == 401
 
     exchange_failure = FakeGoogleAdapter(exchange_error=True)
     with _client(exchange_failure) as client:
         response = _complete_login(client, exchange_failure)
-        assert response.status_code == 502
-        assert response.json()["code"] == "google_signin_failed"
+        assert response.status_code == 302
+        assert response.headers["location"] == "/?auth_error=google_signin_failed"
+        assert any(
+            header.startswith(f"{OAUTH_FLOW_COOKIE}_") and "max-age=0" in header.lower()
+            for header in _set_cookie_headers(response)
+        )
         assert client.get("/api/v1/me").status_code == 401
 
     validation_failure = FakeGoogleAdapter(validation_error=True)
     with _client(validation_failure) as client:
         response = _complete_login(client, validation_failure)
-        assert response.status_code == 401
-        assert response.json()["code"] == "invalid_google_token"
+        assert response.status_code == 302
+        assert response.headers["location"] == "/?auth_error=invalid_google_token"
+        assert client.get("/api/v1/me").status_code == 401
 
     with engine.connect() as connection:
         assert connection.execute(text("SELECT count(*) FROM users")).scalar_one() == 0
         assert connection.execute(text("SELECT count(*) FROM sessions")).scalar_one() == 0
 
 
-def test_cancelled_google_consent_returns_clear_error_without_session(
+def test_callback_error_clears_only_its_flow_cookie_and_keeps_other_tab(
+    auth_env: None,
+) -> None:
+    adapter = FakeGoogleAdapter()
+    with _client(adapter) as client:
+        _, first_state = _start_login(client, adapter)
+        _, second_state = _start_login(client, adapter)
+        first_cookie = oauth_flow_cookie_name(first_state)
+        second_cookie = oauth_flow_cookie_name(second_state)
+        assert client.cookies.get(first_cookie)
+        assert client.cookies.get(second_cookie)
+
+        failed = client.get(
+            "/api/v1/auth/google/callback",
+            params={"state": first_state},
+            follow_redirects=False,
+        )
+        assert failed.status_code == 302
+        assert failed.headers["location"] == "/?auth_error=invalid_oauth_callback"
+        assert client.cookies.get(first_cookie) in (None, "")
+        assert client.cookies.get(second_cookie)
+
+        completed = client.get(
+            "/api/v1/auth/google/callback",
+            params={"code": "second-tab-code", "state": second_state},
+            follow_redirects=False,
+        )
+        assert completed.status_code == 302
+        assert completed.headers["location"] == "/"
+        assert client.cookies.get(second_cookie) in (None, "")
+        assert client.get("/api/v1/me").status_code == 200
+
+
+def test_concurrent_login_flows_in_multiple_tabs_do_not_overwrite_each_other(
+    auth_env: None, engine: Engine
+) -> None:
+    adapter = FakeGoogleAdapter()
+    with _client(adapter) as client:
+        _, first_state = _start_login(client, adapter)
+        _, second_state = _start_login(client, adapter)
+        assert first_state != second_state
+        first_cookie = oauth_flow_cookie_name(first_state)
+        second_cookie = oauth_flow_cookie_name(second_state)
+        assert first_cookie != second_cookie
+        assert client.cookies.get(first_cookie)
+        assert client.cookies.get(second_cookie)
+
+        older_tab = client.get(
+            "/api/v1/auth/google/callback",
+            params={"code": "older-tab-code", "state": first_state},
+            follow_redirects=False,
+        )
+        assert older_tab.status_code == 302
+        assert older_tab.headers["location"] == "/"
+        assert client.cookies.get(first_cookie) in (None, "")
+        assert client.cookies.get(second_cookie)
+
+        newer_tab = client.get(
+            "/api/v1/auth/google/callback",
+            params={"code": "newer-tab-code", "state": second_state},
+            follow_redirects=False,
+        )
+        assert newer_tab.status_code == 302
+        assert newer_tab.headers["location"] == "/"
+        assert client.cookies.get(second_cookie) in (None, "")
+        assert client.get("/api/v1/me").status_code == 200
+
+    with engine.connect() as connection:
+        assert connection.execute(text("SELECT count(*) FROM users")).scalar_one() == 1
+
+
+def test_cancelled_google_consent_redirects_with_friendly_error_without_session(
     auth_env: None,
 ) -> None:
     adapter = FakeGoogleAdapter()
@@ -543,8 +634,13 @@ def test_cancelled_google_consent_returns_clear_error_without_session(
             params={"error": "access_denied", "state": "state"},
             follow_redirects=False,
         )
-        assert response.status_code == 400
-        assert response.json()["code"] == "google_signin_cancelled"
+        assert response.status_code == 302
+        assert response.headers["location"] == "/?auth_error=google_signin_cancelled"
+        cancelled_cookie = oauth_flow_cookie_name("state")
+        assert any(
+            header.startswith(f"{cancelled_cookie}=") and "max-age=0" in header.lower()
+            for header in _set_cookie_headers(response)
+        )
         assert client.get("/api/v1/me").status_code == 401
 
 

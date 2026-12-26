@@ -16,6 +16,7 @@ import httpx
 import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -27,6 +28,7 @@ from app.adapters.google_oauth import (
     GoogleTokenExchangeError,
     GoogleTokenValidationError,
 )
+from app.api.errors import register_exception_handlers
 from app.api.v1 import auth as auth_api
 from app.core.config import Settings, get_settings
 from app.domain.auth import GoogleIdentity, constant_time_equals, hash_token, pkce_challenge
@@ -40,6 +42,7 @@ from app.services.auth import (
     AuthError,
     create_login_flow,
     decode_login_flow,
+    oauth_flow_cookie_name,
     resolve_auth_client_identity,
     resolve_google_oauth_config,
     sign_proxy_client_ip,
@@ -252,6 +255,36 @@ def test_login_flow_cookie_round_trip_and_sig_checks() -> None:
 
     with pytest.raises(AuthError) as exc_info:
         decode_login_flow(flow.cookie_value, state=state, client_secret="wrong-secret")
+    assert exc_info.value.code == "invalid_oauth_state"
+
+
+def test_concurrent_login_flows_use_independent_cookie_names() -> None:
+    config = _config()
+    first = create_login_flow(config=config, adapter=_FakeAdapter(config))
+    second = create_login_flow(config=config, adapter=_FakeAdapter(config))
+    first_state = parse_qs(urlparse(first.authorization_url).query)["state"][0]
+    second_state = parse_qs(urlparse(second.authorization_url).query)["state"][0]
+
+    assert first_state != second_state
+    assert first.cookie_name == oauth_flow_cookie_name(first_state)
+    assert second.cookie_name == oauth_flow_cookie_name(second_state)
+    assert first.cookie_name != second.cookie_name
+    assert first.cookie_name.startswith(f"{OAUTH_FLOW_COOKIE}_")
+
+    first_payload = decode_login_flow(
+        first.cookie_value, state=first_state, client_secret=config.client_secret
+    )
+    second_payload = decode_login_flow(
+        second.cookie_value, state=second_state, client_secret=config.client_secret
+    )
+    assert first_payload.state == first_state
+    assert second_payload.state == second_state
+    assert first_payload.code_verifier != second_payload.code_verifier
+
+    with pytest.raises(AuthError) as exc_info:
+        decode_login_flow(
+            second.cookie_value, state=first_state, client_secret=config.client_secret
+        )
     assert exc_info.value.code == "invalid_oauth_state"
 
 
@@ -487,9 +520,14 @@ def test_missing_google_credentials_do_not_break_app_or_health(
         "details": None,
     }
 
-    callback = test_client.get("/api/v1/auth/google/callback", params={"code": "x", "state": "y"})
-    assert callback.status_code == 503
-    assert callback.json()["code"] == "google_oauth_not_configured"
+    callback = test_client.get(
+        "/api/v1/auth/google/callback",
+        params={"code": "x", "state": "y"},
+        follow_redirects=False,
+    )
+    assert callback.status_code == 302
+    assert callback.headers["location"] == "/?auth_error=google_oauth_not_configured"
+    assert callback.headers["cache-control"] == "no-store"
 
     me = test_client.get("/api/v1/me")
     assert me.status_code == 401
@@ -502,11 +540,102 @@ def test_login_flow_cookie_contains_signed_pkce_state() -> None:
     state = parse_qs(urlparse(flow.authorization_url).query)["state"][0]
     assert OAUTH_FLOW_COOKIE == "duewatch_oauth_flow"
     assert OAUTH_FLOW_COOKIE_PATH == "/api/v1/auth/google"
+    assert flow.cookie_name == oauth_flow_cookie_name(state)
     assert state
     raw_part = flow.cookie_value.split(".", 1)[0]
     decoded = base64.urlsafe_b64decode(raw_part + "=" * (-len(raw_part) % 4))
     assert b'"verifier"' in decoded
     assert b'"nonce"' in decoded
+
+
+def test_oauth_callback_errors_redirect_with_fixed_public_codes() -> None:
+    app = FastAPI()
+    register_exception_handlers(app)
+
+    @app.get("/api/v1/auth/google/callback")
+    def failing_callback(mode: str = "auth") -> None:
+        if mode == "unexpected":
+            raise RuntimeError("sensitive internal detail")
+        raise AuthError(
+            status_code=400,
+            code="internal_unlisted_code",
+            message="sensitive internal message",
+        )
+
+    with TestClient(app, raise_server_exceptions=False) as test_client:
+        for mode, state in (("auth", "state-auth"), ("unexpected", "state-unexpected")):
+            response = test_client.get(
+                "/api/v1/auth/google/callback",
+                params={"state": state, "mode": mode},
+                follow_redirects=False,
+            )
+            assert response.status_code == 302
+            assert response.headers["location"] == "/?auth_error=signin_failed"
+            assert response.headers["cache-control"] == "no-store"
+            assert "sensitive" not in response.text
+            cleared = any(
+                header.startswith(f"{oauth_flow_cookie_name(state)}=")
+                and "max-age=0" in header.lower()
+                for header in response.headers.get_list("set-cookie")
+            )
+            assert cleared
+
+    with TestClient(app) as test_client:
+        without_state = test_client.get(
+            "/api/v1/auth/google/callback",
+            follow_redirects=False,
+        )
+        assert without_state.headers["location"] == "/?auth_error=signin_failed"
+        assert without_state.headers.get_list("set-cookie") == []
+
+
+def test_google_callback_selects_flow_cookie_by_returned_state(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = Settings(
+        allowed_origins="https://duewatch-djm.pages.dev",
+        google_client_id="id",
+        google_client_secret="secret",
+        google_redirect_uri=REDIRECT_URI,
+    )
+    monkeypatch.setattr(auth_api, "get_settings", lambda: settings)
+    monkeypatch.setattr(auth_api, "_db_session", lambda: nullcontext(object()))
+    monkeypatch.setattr(auth_api, "enforce_auth_rate_limit", lambda *args, **kwargs: None)
+    captured: dict[str, Any] = {}
+
+    def fake_complete_google_login(db: Any, **kwargs: Any) -> SimpleNamespace:
+        captured.update(kwargs)
+        return SimpleNamespace(
+            session_token="session-token",
+            csrf_token="csrf-token",
+            expires_in_seconds=60,
+        )
+
+    monkeypatch.setattr(auth_api, "complete_google_login", fake_complete_google_login)
+    app = create_app()
+    app.dependency_overrides[auth_api.get_google_oauth_adapter] = lambda: SimpleNamespace()
+    first_state = "state-first"
+    second_state = "state-second"
+    first_name = oauth_flow_cookie_name(first_state)
+    second_name = oauth_flow_cookie_name(second_state)
+    with TestClient(app, base_url="https://duewatch-api.onrender.com") as test_client:
+        response = test_client.get(
+            "/api/v1/auth/google/callback",
+            params={"code": "google-code", "state": second_state},
+            headers={"Cookie": f"{first_name}=first-cookie; {second_name}=second-cookie"},
+            follow_redirects=False,
+        )
+    assert response.status_code == 302
+    assert response.headers["location"] == "/"
+    assert captured["state"] == second_state
+    assert captured["flow_cookie"] == "second-cookie"
+    assert captured["code"] == "google-code"
+    set_cookies = response.headers.get_list("set-cookie")
+    assert any(
+        header.startswith(f"{second_name}=") and "max-age=0" in header.lower()
+        for header in set_cookies
+    )
+    assert not any(header.startswith(f"{first_name}=") for header in set_cookies)
 
 
 class _FakeUserSession:

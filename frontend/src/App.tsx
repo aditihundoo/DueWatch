@@ -3,6 +3,7 @@ import { ThemeToggle } from "./components/ThemeToggle";
 import { DEFAULT_APP_NAME } from "./lib/config";
 import { HomePage } from "./pages/HomePage";
 import { SettingsPage } from "./pages/SettingsPage";
+import { AuthErrorNotice } from "./features/auth/AuthErrorNotice";
 import { RequireAuth } from "./features/auth/RequireAuth";
 import { useMeQuery } from "./features/auth/useMe";
 import { AddOpportunityPage } from "./features/tracker/AddOpportunityPage";
@@ -78,6 +79,7 @@ export function App() {
         </div>
       </header>
       <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
+        <AuthErrorNotice />
         <Routes>
           <Route path="/" element={<RootPage />} />
           <Route

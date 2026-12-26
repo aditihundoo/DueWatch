@@ -10,7 +10,7 @@ Zero-cost deadline and application tracker with page-change monitoring.
 - **`backend/`** — Python 3.12 + FastAPI + Pydantic v2 + SQLAlchemy 2 + Alembic (Dockerized on Render free tier).
   - `GET /api/v1/health` — liveness check (never touches Postgres, so Render health checks do not wake Neon).
   - `GET /api/v1/ready` — readiness check (`SELECT 1` against Postgres).
-  - `GET /api/v1/auth/google/start` / `GET /api/v1/auth/google/callback` — Google OAuth 2.0 + OIDC with PKCE (returns `503 google_oauth_not_configured` when Google env vars are blank).
+  - `GET /api/v1/auth/google/start` / `GET /api/v1/auth/google/callback` — Google OAuth 2.0 + OIDC with PKCE (`/start` returns `503 google_oauth_not_configured` when Google env vars are blank; callback errors redirect to `/?auth_error=<fixed-code>`).
   - `GET`/`PATCH /api/v1/me` - current signed-in profile and CSRF-protected time-zone update (validated IANA zone; `401` when signed out).
   - `POST /api/v1/auth/logout` - CSRF-protected session revocation.
   - `GET`/`POST /api/v1/opportunities` - cursor-paginated opportunity list and atomic creation (optional `deadlines` and `documents`, saved in one transaction).

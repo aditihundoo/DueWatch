@@ -13,15 +13,13 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session as ORMSession
 
 from app.adapters.google_oauth import GoogleOAuthClient
+from app.api.oauth_cookies import clear_oauth_flow_cookie, set_oauth_flow_cookie
 from app.core.config import get_settings
 from app.db.session import get_session_factory
 from app.services.auth import (
     AUTH_CALLBACK_RATE_LIMIT,
     CSRF_COOKIE,
     CSRF_HEADER,
-    OAUTH_FLOW_COOKIE,
-    OAUTH_FLOW_COOKIE_PATH,
-    OAUTH_FLOW_TTL,
     PROXY_CLIENT_IP_HEADER,
     PROXY_CLIENT_IP_SIGNATURE_HEADER,
     SESSION_COOKIE,
@@ -31,6 +29,7 @@ from app.services.auth import (
     complete_google_login,
     enforce_auth_rate_limit,
     get_auth_context,
+    oauth_flow_cookie_name,
     resolve_auth_client_identity,
     resolve_google_oauth_config,
     revoke_session,
@@ -118,16 +117,6 @@ def _rate_limit_client(request: Request) -> str:
     )
 
 
-def _clear_flow_cookie(response: Response) -> None:
-    response.delete_cookie(
-        key=OAUTH_FLOW_COOKIE,
-        path=OAUTH_FLOW_COOKIE_PATH,
-        secure=True,
-        httponly=True,
-        samesite="lax",
-    )
-
-
 def _set_session_cookies(response: Response, signed_in: SignedIn) -> None:
     response.set_cookie(
         key=SESSION_COOKIE,
@@ -185,15 +174,7 @@ def start_google_signin(
         status_code=302,
         headers={"Cache-Control": "no-store"},
     )
-    response.set_cookie(
-        key=OAUTH_FLOW_COOKIE,
-        value=flow.cookie_value,
-        max_age=int(OAUTH_FLOW_TTL.total_seconds()),
-        path=OAUTH_FLOW_COOKIE_PATH,
-        secure=True,
-        httponly=True,
-        samesite="lax",
-    )
+    set_oauth_flow_cookie(response, cookie_name=flow.cookie_name, value=flow.cookie_value)
     return response
 
 
@@ -220,13 +201,14 @@ def google_signin_callback(
                 code="google_signin_cancelled",
                 message="Google sign-in was cancelled or failed.",
             )
+        flow_cookie = request.cookies.get(oauth_flow_cookie_name(state)) if state else None
         signed_in = complete_google_login(
             db,
             config=config,
             adapter=adapter,
             code=code,
             state=state,
-            flow_cookie=request.cookies.get(OAUTH_FLOW_COOKIE),
+            flow_cookie=flow_cookie,
             previous_session_token=request.cookies.get(SESSION_COOKIE),
         )
 
@@ -235,7 +217,7 @@ def google_signin_callback(
         status_code=302,
         headers={"Cache-Control": "no-store"},
     )
-    _clear_flow_cookie(response)
+    clear_oauth_flow_cookie(response, state=state)
     _set_session_cookies(response, signed_in)
     return response
 

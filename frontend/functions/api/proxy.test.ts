@@ -59,9 +59,7 @@ describe("Pages API proxy", () => {
     const setCookies = (
       response.headers as Headers & { getSetCookie?: () => string[] }
     ).getSetCookie?.();
-    if (setCookies) {
-      expect(setCookies.every((c) => !c.includes("Domain="))).toBe(true);
-    }
+    expect(setCookies).toEqual(["session=one; Path=/; HttpOnly", "csrf=two; Path=/"]);
 
     fetchSpy.mockRestore();
   });
