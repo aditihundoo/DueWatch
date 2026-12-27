@@ -25,6 +25,11 @@ from sqlalchemy.orm import sessionmaker
 from app.core.config import Settings, get_settings
 from app.db.models import Job, SchedulerRun
 from app.db.session import get_session_factory
+from app.services.reminders import (
+    REMINDER_SCAN_JOB_TYPE,
+    enqueue_hourly_reminder_scan,
+    handle_reminder_scan,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +50,9 @@ class JobContext:
 JobHandler = Callable[[ORMSession, JobContext], None]
 
 # Registered job types. Handlers are added by the features that enqueue them.
-JOB_HANDLERS: dict[str, JobHandler] = {}
+JOB_HANDLERS: dict[str, JobHandler] = {
+    REMINDER_SCAN_JOB_TYPE: handle_reminder_scan,
+}
 
 
 class UnsupportedJobTypeError(Exception):
@@ -380,6 +387,11 @@ def run_scheduled_tick(
         run_id = run.id
 
     try:
+        if REMINDER_SCAN_JOB_TYPE in resolved_handlers:
+            with factory() as db:
+                enqueue_hourly_reminder_scan(db, now=datetime.now(UTC))
+                db.commit()
+
         stale_before = datetime.now(UTC) - timedelta(seconds=options.lease_seconds)
         with factory() as db:
             stale_rows = (

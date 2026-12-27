@@ -28,6 +28,7 @@ from app.domain.deadlines import (
     TimeDisambiguation,
     resolve_deadline,
 )
+from app.services.reminders import cancel_pending_notifications
 
 OPPORTUNITY_UPDATE_FIELDS = frozenset(
     {
@@ -458,6 +459,7 @@ def update_opportunity(
         setattr(opportunity, field, list(value) if field == "tags" else value)
     try:
         if changes:
+            cancel_pending_notifications(db, user_id=user_id, opportunity_id=opportunity_id)
             db.commit()
             db.refresh(opportunity)
     except SQLAlchemyError as exc:
@@ -471,6 +473,7 @@ def archive_opportunity(db: ORMSession, *, user_id: UUID, opportunity_id: UUID) 
     if opportunity.archived_at is None:
         opportunity.archived_at = datetime.now(UTC)
         try:
+            cancel_pending_notifications(db, user_id=user_id, opportunity_id=opportunity_id)
             db.commit()
             db.refresh(opportunity)
         except SQLAlchemyError as exc:
@@ -637,6 +640,7 @@ def update_deadline(
     deadline.state = resolved.state
     deadline.source_snippet = final_values["source_snippet"]
     try:
+        cancel_pending_notifications(db, user_id=user_id, deadline_id=deadline_id)
         db.commit()
         db.refresh(deadline)
     except SQLAlchemyError as exc:
@@ -648,6 +652,7 @@ def update_deadline(
 def delete_deadline(db: ORMSession, *, user_id: UUID, deadline_id: UUID) -> None:
     deadline = _get_deadline(db, user_id=user_id, deadline_id=deadline_id)
     try:
+        cancel_pending_notifications(db, user_id=user_id, deadline_id=deadline_id)
         db.delete(deadline)
         db.commit()
     except SQLAlchemyError as exc:

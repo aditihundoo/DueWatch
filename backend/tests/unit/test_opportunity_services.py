@@ -50,6 +50,11 @@ class FakeScalarResult:
         return list(self._rows)
 
 
+class FakeExecuteResult:
+    def __init__(self, rowcount: int = 0) -> None:
+        self.rowcount = rowcount
+
+
 class FakeSession:
     """Small session double that records queries and emulates failures."""
 
@@ -68,6 +73,7 @@ class FakeSession:
         self._commit_error = commit_error
         self._flush_error = flush_error
         self.statements: list[Any] = []
+        self.executed: list[Any] = []
         self.added: list[Any] = []
         self.deleted: list[Any] = []
         self.commits = 0
@@ -82,6 +88,10 @@ class FakeSession:
     def scalar(self, statement: Any) -> Any:
         self._run_select(statement)
         return self._scalar_results.popleft() if self._scalar_results else None
+
+    def execute(self, statement: Any, params: Any = None) -> FakeExecuteResult:
+        self.executed.append(statement)
+        return FakeExecuteResult()
 
     def scalars(self, statement: Any) -> FakeScalarResult:
         self._run_select(statement)
@@ -1267,3 +1277,63 @@ def test_delete_document_scopes_and_handles_failure() -> None:
         )
     _assert_tracker_error(exc_info, 503, "service_unavailable")
     assert failing.rollbacks == 1
+
+
+def test_mutations_cancel_pending_reminder_rows_for_edit_archive_unconfirm_delete_and_status() -> (
+    None
+):
+    edited_opportunity = _opportunity()
+    session = FakeSession(scalar_results=[edited_opportunity])
+    update_opportunity(
+        session,  # type: ignore[arg-type]
+        user_id=USER_ID,
+        opportunity_id=edited_opportunity.id,
+        changes={"status": "submitted"},
+    )
+    assert len(session.executed) == 1
+    assert "DELETE FROM notifications" in str(session.executed[0])
+    assert "pending" in session.executed[0].compile().params.values()
+    assert session.commits == 1
+
+    archived_opportunity = _opportunity()
+    session = FakeSession(scalar_results=[archived_opportunity])
+    archive_opportunity(
+        session,  # type: ignore[arg-type]
+        user_id=USER_ID,
+        opportunity_id=archived_opportunity.id,
+    )
+    assert len(session.executed) == 1
+    assert "DELETE FROM notifications" in str(session.executed[0])
+
+    edited_deadline = _deadline()
+    session = FakeSession(scalar_results=[edited_deadline])
+    update_deadline(
+        session,  # type: ignore[arg-type]
+        user_id=USER_ID,
+        deadline_id=edited_deadline.id,
+        changes={"source_snippet": "Edited"},
+    )
+    assert len(session.executed) == 1
+    assert "DELETE FROM notifications" in str(session.executed[0])
+
+    unconfirmed_deadline = _deadline()
+    session = FakeSession(scalar_results=[unconfirmed_deadline])
+    update_deadline(
+        session,  # type: ignore[arg-type]
+        user_id=USER_ID,
+        deadline_id=unconfirmed_deadline.id,
+        changes={"state": "suggested"},
+    )
+    assert len(session.executed) == 1
+    assert "DELETE FROM notifications" in str(session.executed[0])
+
+    deleted_deadline = _deadline()
+    session = FakeSession(scalar_results=[deleted_deadline])
+    delete_deadline(
+        session,  # type: ignore[arg-type]
+        user_id=USER_ID,
+        deadline_id=deleted_deadline.id,
+    )
+    assert len(session.executed) == 1
+    assert "DELETE FROM notifications" in str(session.executed[0])
+    assert session.deleted == [deleted_deadline]

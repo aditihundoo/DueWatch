@@ -523,8 +523,8 @@ def test_tick_endpoint_processes_jobs_with_postgres(
 
     assert response.status_code == 200
     assert response.json() == {
-        "claimed": 1,
-        "succeeded": 1,
+        "claimed": 2,
+        "succeeded": 2,
         "failed": 0,
         "deferred": 0,
         "remaining": 0,
