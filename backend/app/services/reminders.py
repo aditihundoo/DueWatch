@@ -144,9 +144,11 @@ def _insert_pending_notification(
             scheduled_for=scheduled_for,
         )
         .on_conflict_do_nothing(constraint="uq_notifications_idempotency")
+        # Check the inserted row itself; SQLAlchemy/psycopg closes the cursor
+        # before rowcount is read, which resets rowcount to -1 even on insert.
+        .returning(Notification.id)
     )
-    result = cast(CursorResult[Any], db.execute(statement))
-    return (result.rowcount or 0) == 1
+    return db.execute(statement).scalar_one_or_none() is not None
 
 
 def plan_deadline_notifications(

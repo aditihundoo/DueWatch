@@ -225,6 +225,34 @@ def test_scan_materializes_one_catch_up_future_offsets_and_is_idempotent(
         )
 
 
+def test_scan_uses_default_reminders_for_user_without_saved_rule(
+    session_factory: sessionmaker[ORMSession],
+) -> None:
+    with session_factory() as session:
+        user, opportunity, deadline = _seed(session, with_rule=False)
+        assert user.time_zone == "America/Toronto"
+        saved_rule = session.scalar(
+            select(ReminderRule).where(
+                ReminderRule.user_id == user.id,
+                ReminderRule.opportunity_id == opportunity.id,
+            )
+        )
+        assert saved_rule is None
+        outcome = scan_deadlines_batch(session, now=NOW)
+        session.commit()
+        assert outcome.created == 6
+        rows = _notifications(session, deadline.id)
+
+    assert {(row.channel, row.offset_days) for row in rows} == {
+        ("email", 5),
+        ("email", 3),
+        ("email", 1),
+        ("web_push", 5),
+        ("web_push", 3),
+        ("web_push", 1),
+    }
+
+
 def test_scan_holds_missing_zone_and_skips_ineligible_statuses_results_and_archived(
     session_factory: sessionmaker[ORMSession],
 ) -> None:
