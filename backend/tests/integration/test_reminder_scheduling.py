@@ -163,7 +163,14 @@ def _seed(
         state="confirmed",
         source_snippet=None,
     )
-    session.add_all([user, opportunity, deadline])
+    # This schema uses composite FKs without ORM relationships, so SQLAlchemy
+    # does not infer instance insert order. Flush each parent before adding
+    # rows that reference it.
+    session.add(user)
+    session.flush()
+    session.add(opportunity)
+    session.flush()
+    session.add(deadline)
     if with_rule or channels is not None or offsets is not None or not rule_enabled:
         session.add(
             ReminderRule(
