@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import RedirectResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.orm import Session as ORMSession
 
 from app.adapters.google_oauth import GoogleOAuthClient
@@ -34,9 +34,10 @@ from app.services.auth import (
     resolve_google_oauth_config,
     revoke_session,
     start_google_login,
-    update_user_time_zone,
+    update_user_settings,
     verify_state_change,
 )
+from app.services.email import send_test_email_for_user
 
 router = APIRouter(tags=["auth"])
 
@@ -47,16 +48,28 @@ class MeResponse(BaseModel):
     display_name: str | None = None
     avatar_url: str | None = None
     time_zone: str | None = None
+    email_reminders_enabled: bool = True
 
 
 class MeUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    time_zone: str = Field(min_length=1, max_length=64)
+    time_zone: str | None = Field(default=None, min_length=1, max_length=64)
+    email_reminders_enabled: bool | None = None
+
+    @model_validator(mode="after")
+    def _require_a_setting(self) -> Self:
+        if self.time_zone is None and self.email_reminders_enabled is None:
+            raise ValueError("Provide time_zone or email_reminders_enabled.")
+        return self
 
 
 class LogoutResponse(BaseModel):
     status: Literal["ok"]
+
+
+class TestEmailResponse(BaseModel):
+    status: Literal["sent"]
 
 
 def _me_response(user: object) -> MeResponse:
@@ -240,9 +253,28 @@ def update_me(
 ) -> MeResponse:
     _verify_state_change(request, auth)
     with _db_session() as db:
-        user = update_user_time_zone(db, user_id=auth.user.id, time_zone=payload.time_zone)
+        user = update_user_settings(
+            db,
+            user_id=auth.user.id,
+            time_zone=payload.time_zone,
+            email_reminders_enabled=payload.email_reminders_enabled,
+        )
     response.headers["Cache-Control"] = "no-store"
     return _me_response(user)
+
+
+@router.post("/me/test-email", response_model=TestEmailResponse)
+def send_test_email(
+    request: Request,
+    response: Response,
+    auth: Annotated[AuthContext, Depends(require_auth)],
+) -> TestEmailResponse:
+    _verify_state_change(request, auth)
+    settings = get_settings()
+    with _db_session() as db:
+        send_test_email_for_user(db, user=auth.user, settings=settings)
+    response.headers["Cache-Control"] = "no-store"
+    return TestEmailResponse(status="sent")
 
 
 @router.post("/auth/logout", response_model=LogoutResponse)

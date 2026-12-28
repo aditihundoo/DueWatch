@@ -26,8 +26,10 @@ from app.core.config import Settings, get_settings
 from app.db.models import Job, SchedulerRun
 from app.db.session import get_session_factory
 from app.services.reminders import (
+    EMAIL_DISPATCH_JOB_TYPE,
     REMINDER_SCAN_JOB_TYPE,
     enqueue_hourly_reminder_scan,
+    handle_email_dispatch,
     handle_reminder_scan,
 )
 
@@ -52,6 +54,7 @@ JobHandler = Callable[[ORMSession, JobContext], None]
 # Registered job types. Handlers are added by the features that enqueue them.
 JOB_HANDLERS: dict[str, JobHandler] = {
     REMINDER_SCAN_JOB_TYPE: handle_reminder_scan,
+    EMAIL_DISPATCH_JOB_TYPE: handle_email_dispatch,
 }
 
 

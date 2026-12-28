@@ -53,6 +53,19 @@ class Settings(BaseSettings):
     google_client_secret: str = ""
     google_redirect_uri: str = ""
 
+    # Email reminders (Brevo HTTPS API). Sending is opt-in per deployment so a
+    # missing or newly configured provider can never surprise existing users.
+    email_sending_enabled: bool = False
+    brevo_api_key: str = ""
+    brevo_sender_email: str = ""
+    brevo_sender_name: str = "DueWatch"
+    email_daily_limit: int = Field(default=300, ge=1, le=300)
+    email_max_attempts: int = Field(default=5, ge=1, le=20)
+    email_retry_base_seconds: int = Field(default=300, ge=1, le=86400)
+    email_retry_max_seconds: int = Field(default=3600, ge=1, le=86400)
+    email_send_timeout_seconds: float = Field(default=10.0, gt=0, le=30)
+    email_claim_lease_seconds: int = Field(default=300, ge=60, le=3600)
+
     @property
     def allowed_origin_list(self) -> list[str]:
         """Trusted browser origins for CSRF checks.
@@ -80,6 +93,8 @@ class Settings(BaseSettings):
             )
         if self.tick_retry_max_seconds < self.tick_retry_base_seconds:
             raise ValueError("TICK_RETRY_MAX_SECONDS must be at least TICK_RETRY_BASE_SECONDS.")
+        if self.email_retry_max_seconds < self.email_retry_base_seconds:
+            raise ValueError("EMAIL_RETRY_MAX_SECONDS must be at least EMAIL_RETRY_BASE_SECONDS.")
         return self
 
     def validate_startup(self) -> None:

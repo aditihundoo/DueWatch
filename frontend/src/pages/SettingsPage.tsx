@@ -1,5 +1,6 @@
 import { Link } from "react-router-dom";
 import { cardClass } from "../lib/styles";
+import { EmailSettings } from "../features/auth/EmailSettings";
 import { SessionCard } from "../features/auth/SessionCard";
 import { TimeZoneForm } from "../features/auth/TimeZoneForm";
 
@@ -30,6 +31,16 @@ export function SettingsPage() {
           zone name.
         </p>
         <TimeZoneForm />
+      </section>
+
+      <section aria-labelledby="email-reminders-heading" className={cardClass}>
+        <h2
+          id="email-reminders-heading"
+          className="text-base font-semibold text-stone-900 dark:text-stone-100"
+        >
+          Email reminders
+        </h2>
+        <EmailSettings />
       </section>
 
       <SessionCard />

@@ -51,7 +51,7 @@ CHANGE_CLASSIFICATIONS = (
 )
 CHANGE_STATUSES = ("unreviewed", "accepted", "dismissed")
 NOTIFICATION_CHANNELS = ("email", "web_push")
-NOTIFICATION_STATUSES = ("pending", "sent", "failed", "skipped")
+NOTIFICATION_STATUSES = ("pending", "sending", "sent", "failed", "skipped")
 JOB_STATUSES = ("queued", "running", "succeeded", "failed", "dead")
 SCHEDULER_RUN_STATUSES = ("running", "succeeded", "failed")
 
@@ -70,6 +70,12 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     avatar_url: Mapped[str | None] = mapped_column(Text)
     time_zone: Mapped[str | None] = mapped_column(String(64))
     calendar_token_hash: Mapped[str | None] = mapped_column(String(128), unique=True)
+    email_reminders_enabled: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=True,
+        server_default=text("true"),
+    )
 
     __table_args__ = (
         CheckConstraint(
@@ -436,6 +442,14 @@ class Notification(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     scheduled_for: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_error_code: Mapped[str | None] = mapped_column(String(100))
+    attempt_count: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default=text("0"),
+    )
+    attempt_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     __table_args__ = (
         ForeignKeyConstraint(
@@ -459,10 +473,17 @@ class Notification(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             name="uq_notifications_idempotency",
         ),
         CheckConstraint("offset_days >= 0", name="offset_nonnegative"),
+        CheckConstraint("attempt_count >= 0", name="attempt_count_nonnegative"),
         CheckConstraint(_sql_in("channel", NOTIFICATION_CHANNELS), name="channel_valid"),
         CheckConstraint(_sql_in("status", NOTIFICATION_STATUSES), name="status_valid"),
         Index("ix_notifications_user_status", "user_id", "status"),
         Index("ix_notifications_deadline_id", "deadline_id"),
+        Index(
+            "ix_notifications_email_dispatch",
+            "channel",
+            "status",
+            "scheduled_for",
+        ),
     )
 
 

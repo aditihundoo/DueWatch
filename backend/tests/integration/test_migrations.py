@@ -197,7 +197,33 @@ def test_upgrade_creates_all_tables_and_is_idempotent(engine: Engine) -> None:
         version = connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
 
     assert set(DOMAIN_TABLES) <= tables
-    assert version == "0001_initial_schema"
+    assert version == "0002_email_reminders"
+    with engine.connect() as connection:
+        user_columns = set(
+            connection.execute(
+                text(
+                    "SELECT column_name FROM information_schema.columns WHERE table_name = 'users'"
+                )
+            ).scalars()
+        )
+        notification_columns = set(
+            connection.execute(
+                text(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_name = 'notifications'"
+                )
+            ).scalars()
+        )
+        dispatch_index = connection.execute(
+            text(
+                "SELECT indexname FROM pg_indexes "
+                "WHERE tablename = 'notifications' "
+                "AND indexname = 'ix_notifications_email_dispatch'"
+            )
+        ).scalar_one_or_none()
+    assert "email_reminders_enabled" in user_columns
+    assert {"attempt_count", "attempt_started_at", "next_attempt_at"} <= notification_columns
+    assert dispatch_index == "ix_notifications_email_dispatch"
 
 
 def test_downgrade_removes_domain_schema_and_upgrade_restores(engine: Engine) -> None:

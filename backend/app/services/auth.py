@@ -37,6 +37,7 @@ from app.domain.auth import (
     pkce_challenge,
 )
 from app.domain.deadlines import DeadlineRuleError, normalize_time_zone
+from app.services.reminders import cancel_pending_email_notifications
 
 SESSION_COOKIE = "duewatch_session"
 CSRF_COOKIE = "duewatch_csrf"
@@ -624,26 +625,35 @@ def revoke_session(
         ) from exc
 
 
-def update_user_time_zone(
+def update_user_settings(
     db: ORMSession,
     *,
     user_id: UUID,
-    time_zone: str,
+    time_zone: str | None = None,
+    email_reminders_enabled: bool | None = None,
 ) -> User:
-    """Validate and persist a user's IANA time zone on their own account."""
-    try:
-        normalized = normalize_time_zone(time_zone)
-    except DeadlineRuleError as exc:
+    """Update validated account settings owned by the signed-in user."""
+    normalized: str | None = None
+    if time_zone is not None:
+        try:
+            normalized = normalize_time_zone(time_zone)
+        except DeadlineRuleError as exc:
+            raise AuthError(
+                status_code=422,
+                code="invalid_time_zone",
+                message=exc.message,
+            ) from exc
+        if normalized is None:
+            raise AuthError(
+                status_code=422,
+                code="invalid_time_zone",
+                message="time_zone must be a valid IANA time zone name.",
+            )
+    if normalized is None and email_reminders_enabled is None:
         raise AuthError(
             status_code=422,
-            code="invalid_time_zone",
-            message=exc.message,
-        ) from exc
-    if normalized is None:
-        raise AuthError(
-            status_code=422,
-            code="invalid_time_zone",
-            message="time_zone must be a valid IANA time zone name.",
+            code="settings_empty",
+            message="Provide time_zone or email_reminders_enabled.",
         )
 
     try:
@@ -654,9 +664,20 @@ def update_user_time_zone(
                 code="unauthorized",
                 message="Sign in required.",
             )
-        if user.time_zone == normalized:
+        changed = False
+        if normalized is not None and user.time_zone != normalized:
+            user.time_zone = normalized
+            changed = True
+        if email_reminders_enabled is not None:
+            current_email_setting = getattr(user, "email_reminders_enabled", True)
+            current_enabled = True if current_email_setting is None else bool(current_email_setting)
+            if current_enabled != email_reminders_enabled:
+                user.email_reminders_enabled = email_reminders_enabled
+                changed = True
+                if not email_reminders_enabled:
+                    cancel_pending_email_notifications(db, user_id=user_id)
+        if not changed:
             return user
-        user.time_zone = normalized
         db.commit()
         db.refresh(user)
     except AuthError:
@@ -669,6 +690,16 @@ def update_user_time_zone(
             message="Account settings are temporarily unavailable. Please try again.",
         ) from exc
     return user
+
+
+def update_user_time_zone(
+    db: ORMSession,
+    *,
+    user_id: UUID,
+    time_zone: str,
+) -> User:
+    """Validate and persist a user's IANA time zone on their own account."""
+    return update_user_settings(db, user_id=user_id, time_zone=time_zone)
 
 
 def verify_origin(

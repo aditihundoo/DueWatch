@@ -140,6 +140,30 @@ def test_notification_idempotency_key_covers_deadline_value_and_channel() -> Non
     )
 
 
+def test_email_settings_and_dispatch_attempt_fields_are_modeled() -> None:
+    users = Base.metadata.tables["users"]
+    assert users.c.email_reminders_enabled.nullable is False
+    notifications = Base.metadata.tables["notifications"]
+    for column in ("attempt_count", "attempt_started_at", "next_attempt_at"):
+        assert column in notifications.c
+    assert notifications.c.attempt_count.nullable is False
+    status_checks = [
+        str(constraint.sqltext)
+        for constraint in notifications.constraints
+        if isinstance(constraint, CheckConstraint)
+        and constraint.name == "ck_notifications_status_valid"
+    ]
+    assert status_checks and "sending" in status_checks[0]
+    attempt_checks = [
+        str(constraint.sqltext)
+        for constraint in notifications.constraints
+        if isinstance(constraint, CheckConstraint)
+        and constraint.name == "ck_notifications_attempt_count_nonnegative"
+    ]
+    assert attempt_checks
+    assert "ix_notifications_email_dispatch" in {index.name for index in notifications.indexes}
+
+
 def test_initial_migration_renders_offline_sql(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://user:pass@localhost:5432/duewatch")
     get_settings.cache_clear()
@@ -161,3 +185,8 @@ def test_initial_migration_renders_offline_sql(monkeypatch: pytest.MonkeyPatch) 
     assert "CONSTRAINT fk_deadlines_opportunity_user FOREIGN KEY(opportunity_id, user_id)" in sql
     assert "ON DELETE SET NULL (deadline_id)" in sql
     assert "CREATE TRIGGER trg_deadlines_time_zone_iana" in sql
+    assert "email_reminders_enabled" in sql
+    assert "attempt_count" in sql
+    assert "attempt_started_at" in sql
+    assert "next_attempt_at" in sql
+    assert "ix_notifications_email_dispatch" in sql

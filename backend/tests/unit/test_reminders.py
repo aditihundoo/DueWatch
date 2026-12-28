@@ -25,6 +25,7 @@ from app.domain.reminders import (
     schedule_for_offset,
 )
 from app.services.reminders import (
+    cancel_pending_email_notifications,
     cancel_pending_notifications,
     send_eligibility_reason,
 )
@@ -396,6 +397,32 @@ def test_eligibility_rules_cover_missing_zone_statuses_kinds_and_channels() -> N
         "channel_disabled"
     )
     assert eligibility_reason(replace(base, offsets_days=())) == "no_offsets"
+    assert (
+        eligibility_reason(replace(base, channel="email", email_reminders_enabled=False))
+        == "email_disabled"
+    )
+    assert (
+        eligibility_reason(
+            replace(
+                base,
+                channel="web_push",
+                channels=("web_push",),
+                email_reminders_enabled=False,
+            )
+        )
+        is None
+    )
+    assert (
+        eligibility_reason(
+            replace(
+                base,
+                channel=None,
+                channels=("email",),
+                email_reminders_enabled=False,
+            )
+        )
+        == "email_disabled"
+    )
 
 
 def test_active_channels_and_offsets_filter_and_deduplicate() -> None:
@@ -439,6 +466,24 @@ def test_cancel_pending_notifications_scopes_user_and_pending_rows() -> None:
     assert USER_ID in params.values()
     assert OPPORTUNITY_ID in params.values()
     assert DEADLINE_ID in params.values()
+
+
+def test_cancel_pending_email_notifications_only_targets_pending_email_rows() -> None:
+    session = _DeleteSession()
+    count = cancel_pending_email_notifications(
+        session,  # type: ignore[arg-type]
+        user_id=USER_ID,
+    )
+    assert count == 2
+    compiled = str(session.statements[0])
+    assert "DELETE FROM notifications" in compiled
+    assert "notifications.channel" in compiled
+    assert "notifications.status" in compiled
+    params = session.statements[0].compile().params
+    assert "pending" in params.values()
+    assert "email" in params.values()
+    assert "web_push" not in params.values()
+    assert USER_ID in params.values()
 
 
 class _FirstResult:

@@ -76,6 +76,7 @@ class ReminderEligibilityInput:
     offsets_days: tuple[int, ...]
     channel: str | None
     now: datetime
+    email_reminders_enabled: bool = True
 
 
 @dataclass(frozen=True)
@@ -158,8 +159,15 @@ def eligibility_reason(value: ReminderEligibilityInput) -> str | None:
     enabled_channels = active_channels(value.channels)
     if not enabled_channels:
         return "no_channels"
-    if value.channel is not None and value.channel not in enabled_channels:
-        return "channel_disabled"
+    if value.channel is not None:
+        if value.channel not in enabled_channels:
+            return "channel_disabled"
+        if value.channel == "email" and not value.email_reminders_enabled:
+            return "email_disabled"
+    elif all(
+        channel == "email" and not value.email_reminders_enabled for channel in enabled_channels
+    ):
+        return "email_disabled"
     if not active_offsets(value.deadline_kind, value.offsets_days):
         return "no_offsets"
     return None

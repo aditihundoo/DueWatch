@@ -4,6 +4,7 @@ import pytest
 
 from app.core.config import Settings
 from app.services.jobs import (
+    JOB_HANDLERS,
     JobLeaseLostError,
     TickOptions,
     UnsupportedJobTypeError,
@@ -71,3 +72,9 @@ def test_tick_timing_settings_validate_bounds_and_relationships() -> None:
     assert valid.tick_soft_budget_seconds == 45.0
     assert valid.tick_job_lease_seconds == 300
     assert valid.tick_job_lease_seconds > valid.tick_soft_budget_seconds
+
+
+def test_email_dispatch_handler_is_registered() -> None:
+    from app.services.reminders import EMAIL_DISPATCH_JOB_TYPE, handle_email_dispatch
+
+    assert JOB_HANDLERS[EMAIL_DISPATCH_JOB_TYPE] is handle_email_dispatch

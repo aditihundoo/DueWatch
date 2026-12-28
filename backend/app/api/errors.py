@@ -11,6 +11,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.oauth_cookies import clear_oauth_flow_cookie
 from app.services.auth import AuthError
+from app.services.email import EmailError
 from app.services.opportunities import TrackerError
 
 logger = logging.getLogger(__name__)
@@ -88,6 +89,15 @@ def register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(TrackerError)
     async def handle_tracker_error(_request: Request, exc: TrackerError) -> JSONResponse:
+        body = ErrorResponse(code=exc.code, message=exc.message, details=exc.details)
+        return JSONResponse(
+            status_code=exc.status_code,
+            content=body.model_dump(),
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.exception_handler(EmailError)
+    async def handle_email_error(_request: Request, exc: EmailError) -> JSONResponse:
         body = ErrorResponse(code=exc.code, message=exc.message, details=exc.details)
         return JSONResponse(
             status_code=exc.status_code,

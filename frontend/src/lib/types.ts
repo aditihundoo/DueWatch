@@ -24,6 +24,7 @@ export interface MeResponse {
   display_name: string | null;
   avatar_url: string | null;
   time_zone: string | null;
+  email_reminders_enabled: boolean;
 }
 
 export interface Opportunity {

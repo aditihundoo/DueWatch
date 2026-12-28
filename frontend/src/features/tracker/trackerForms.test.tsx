@@ -55,6 +55,7 @@ const testMe: MeResponse = {
   display_name: "Ada Student",
   avatar_url: null,
   time_zone: "Europe/London",
+  email_reminders_enabled: true,
 };
 
 function makeOpportunity(overrides: Partial<Opportunity> = {}): Opportunity {

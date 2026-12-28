@@ -150,6 +150,7 @@ describe("DueWatch shell and auth", () => {
           display_name: "Ada Student",
           avatar_url: null,
           time_zone: null,
+          email_reminders_enabled: true,
         }),
       logout: () => jsonResponse({ status: "ok" }),
     });
@@ -208,6 +209,7 @@ describe("DueWatch shell and auth", () => {
       display_name: "Ada Student",
       avatar_url: null,
       time_zone: savedTimeZone,
+      email_reminders_enabled: true,
     });
     vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
       const url = requestUrl(input);

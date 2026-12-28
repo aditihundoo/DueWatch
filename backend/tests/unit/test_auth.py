@@ -730,6 +730,62 @@ def test_update_user_time_zone_validates_normalizes_and_persists() -> None:
     assert failing.rollbacks == 1
 
 
+def test_update_user_settings_persists_email_switch_and_cancels_pending_email_rows() -> None:
+    from app.db.models import User
+    from app.services.auth import update_user_settings
+
+    class _ExecuteResult:
+        rowcount = 2
+
+    class _SettingsSession(_FakeUserSession):
+        def __init__(self, user: Any) -> None:
+            super().__init__(user)
+            self.executed: list[Any] = []
+
+        def execute(self, statement: Any) -> Any:
+            self.executed.append(statement)
+            return _ExecuteResult()
+
+    user = User(
+        id=uuid4(),
+        google_sub="google-sub-settings",
+        email="ada@example.test",
+        display_name="Ada",
+        time_zone="UTC",
+        email_reminders_enabled=False,
+    )
+    session = _SettingsSession(user)
+    re_enabled = update_user_settings(
+        session,  # type: ignore[arg-type]
+        user_id=user.id,
+        email_reminders_enabled=True,
+    )
+    assert re_enabled is user
+    assert user.email_reminders_enabled is True
+    assert session.executed == []
+    assert session.commits == 1
+
+    disabled = update_user_settings(
+        session,  # type: ignore[arg-type]
+        user_id=user.id,
+        email_reminders_enabled=False,
+    )
+    assert disabled is user
+    assert user.email_reminders_enabled is False
+    assert len(session.executed) == 1
+    compiled = str(session.executed[0])
+    assert "DELETE FROM notifications" in compiled
+    params = session.executed[0].compile().params
+    assert "email" in params.values()
+    assert "pending" in params.values()
+    assert set(params.values()) >= {user.id}
+
+    with pytest.raises(AuthError) as exc_info:
+        update_user_settings(session, user_id=user.id)  # type: ignore[arg-type]
+    assert exc_info.value.status_code == 422
+    assert exc_info.value.code == "settings_empty"
+
+
 def test_patch_me_requires_csrf_and_updates_time_zone(monkeypatch: pytest.MonkeyPatch) -> None:
     csrf_token = "csrf-token-value"
     user_id = uuid4()
@@ -740,6 +796,7 @@ def test_patch_me_requires_csrf_and_updates_time_zone(monkeypatch: pytest.Monkey
         display_name = "Ada"
         avatar_url = None
         time_zone = "UTC"
+        email_reminders_enabled = True
 
     user = _User()
     monkeypatch.setattr(
@@ -753,12 +810,27 @@ def test_patch_me_requires_csrf_and_updates_time_zone(monkeypatch: pytest.Monkey
     monkeypatch.setattr(auth_api, "_db_session", lambda: nullcontext(object()))
     calls: list[dict[str, Any]] = []
 
-    def _fake_update(db: Any, *, user_id: UUID, time_zone: str) -> Any:
-        calls.append({"user_id": user_id, "time_zone": time_zone})
-        user.time_zone = time_zone
+    def _fake_update(
+        db: Any,
+        *,
+        user_id: UUID,
+        time_zone: str | None = None,
+        email_reminders_enabled: bool | None = None,
+    ) -> Any:
+        calls.append(
+            {
+                "user_id": user_id,
+                "time_zone": time_zone,
+                "email_reminders_enabled": email_reminders_enabled,
+            }
+        )
+        if time_zone is not None:
+            user.time_zone = time_zone
+        if email_reminders_enabled is not None:
+            user.email_reminders_enabled = email_reminders_enabled
         return user
 
-    monkeypatch.setattr(auth_api, "update_user_time_zone", _fake_update)
+    monkeypatch.setattr(auth_api, "update_user_settings", _fake_update)
 
     app = create_app()
     app.dependency_overrides[auth_api.require_auth] = lambda: SimpleNamespace(
@@ -809,4 +881,141 @@ def test_patch_me_requires_csrf_and_updates_time_zone(monkeypatch: pytest.Monkey
         assert updated.status_code == 200
         assert updated.headers["cache-control"] == "no-store"
         assert updated.json()["time_zone"] == "Europe/London"
-        assert calls == [{"user_id": user_id, "time_zone": "Europe/London"}]
+        assert updated.json()["email_reminders_enabled"] is True
+        assert calls == [
+            {
+                "user_id": user_id,
+                "time_zone": "Europe/London",
+                "email_reminders_enabled": None,
+            }
+        ]
+
+        empty = test_client.patch("/api/v1/me", headers=headers, json={})
+        assert empty.status_code == 422
+        assert empty.json()["code"] == "validation_error"
+
+        switched_off = test_client.patch(
+            "/api/v1/me",
+            headers=headers,
+            json={"email_reminders_enabled": False},
+        )
+        assert switched_off.status_code == 200
+        assert switched_off.json()["email_reminders_enabled"] is False
+        assert calls[-1] == {
+            "user_id": user_id,
+            "time_zone": None,
+            "email_reminders_enabled": False,
+        }
+
+
+def test_test_email_endpoint_requires_csrf_and_uses_only_signed_in_account(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    csrf_token = "csrf-token-value"
+    user_id = uuid4()
+
+    class _User:
+        id = user_id
+        email = "ada@example.test"
+        display_name = "Ada"
+        avatar_url = None
+        time_zone = None
+        email_reminders_enabled = False
+
+    user = _User()
+    settings = Settings(
+        allowed_origins="https://duewatch-djm.pages.dev",
+        google_redirect_uri="https://duewatch-djm.pages.dev/api/v1/auth/google/callback",
+        email_sending_enabled=False,
+    )
+    monkeypatch.setattr(auth_api, "get_settings", lambda: settings)
+    monkeypatch.setattr(auth_api, "_db_session", lambda: nullcontext(object()))
+    calls: list[dict[str, Any]] = []
+
+    def _fake_send(db: Any, *, user: Any, settings: Any) -> None:
+        calls.append({"user": user, "settings": settings})
+
+    monkeypatch.setattr(auth_api, "send_test_email_for_user", _fake_send)
+
+    app = create_app()
+    app.dependency_overrides[auth_api.require_auth] = lambda: SimpleNamespace(
+        user=user,
+        session=SimpleNamespace(id=uuid4(), csrf_token_hash=hash_token(csrf_token)),
+    )
+    headers = {
+        "Origin": "https://duewatch-djm.pages.dev",
+        CSRF_HEADER: csrf_token,
+        "Cookie": f"{CSRF_COOKIE}={csrf_token}",
+    }
+    with TestClient(app, base_url="https://duewatch-api.onrender.com") as test_client:
+        missing_origin = test_client.post(
+            "/api/v1/me/test-email",
+            headers={CSRF_HEADER: csrf_token, "Cookie": f"{CSRF_COOKIE}={csrf_token}"},
+        )
+        assert missing_origin.status_code == 403
+        assert missing_origin.json()["code"] == "invalid_origin"
+
+        bad_csrf = test_client.post(
+            "/api/v1/me/test-email",
+            headers={
+                "Origin": "https://duewatch-djm.pages.dev",
+                CSRF_HEADER: "wrong-token",
+                "Cookie": f"{CSRF_COOKIE}={csrf_token}",
+            },
+        )
+        assert bad_csrf.status_code == 403
+        assert bad_csrf.json()["code"] == "csrf_failed"
+
+        sent = test_client.post("/api/v1/me/test-email", headers=headers)
+        assert sent.status_code == 200
+        assert sent.headers["cache-control"] == "no-store"
+        assert sent.json() == {"status": "sent"}
+        assert calls == [{"user": user, "settings": settings}]
+        assert user.email_reminders_enabled is False
+
+
+def test_test_email_endpoint_surfaces_rate_limit_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.services.email import EmailError
+
+    csrf_token = "csrf-token-value"
+    user = SimpleNamespace(
+        id=uuid4(),
+        email="ada@example.test",
+        display_name="Ada",
+        avatar_url=None,
+        time_zone=None,
+        email_reminders_enabled=True,
+    )
+    monkeypatch.setattr(
+        auth_api,
+        "get_settings",
+        lambda: Settings(allowed_origins="https://duewatch-djm.pages.dev"),
+    )
+    monkeypatch.setattr(auth_api, "_db_session", lambda: nullcontext(object()))
+
+    def _raise_rate_limit(db: Any, *, user: Any, settings: Any) -> None:
+        raise EmailError(
+            status_code=429,
+            code="test_email_rate_limited",
+            message="Too many test emails. Please wait and try again.",
+        )
+
+    monkeypatch.setattr(auth_api, "send_test_email_for_user", _raise_rate_limit)
+
+    app = create_app()
+    app.dependency_overrides[auth_api.require_auth] = lambda: SimpleNamespace(
+        user=user,
+        session=SimpleNamespace(id=uuid4(), csrf_token_hash=hash_token(csrf_token)),
+    )
+    headers = {
+        "Origin": "https://duewatch-djm.pages.dev",
+        CSRF_HEADER: csrf_token,
+        "Cookie": f"{CSRF_COOKIE}={csrf_token}",
+    }
+    with TestClient(app, base_url="https://duewatch-api.onrender.com") as test_client:
+        response = test_client.post("/api/v1/me/test-email", headers=headers)
+        assert response.status_code == 429
+        assert response.json()["code"] == "test_email_rate_limited"
+        assert response.headers["cache-control"] == "no-store"
