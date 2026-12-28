@@ -44,19 +44,19 @@ def upgrade() -> None:
         "notifications",
         sa.Column("next_attempt_at", sa.DateTime(timezone=True), nullable=True),
     )
-    op.drop_constraint("ck_notifications_status_valid", "notifications", type_="check")
+    op.drop_constraint(op.f("ck_notifications_status_valid"), "notifications", type_="check")
     op.create_check_constraint(
-        "ck_notifications_status_valid",
+        op.f("ck_notifications_status_valid"),
         "notifications",
         "status IN ('pending', 'sending', 'sent', 'failed', 'skipped')",
     )
     op.create_check_constraint(
-        "ck_notifications_attempt_count_nonnegative",
+        op.f("ck_notifications_attempt_count_nonnegative"),
         "notifications",
         "attempt_count >= 0",
     )
     op.create_index(
-        "ix_notifications_email_dispatch",
+        op.f("ix_notifications_email_dispatch"),
         "notifications",
         ["channel", "status", "scheduled_for"],
         unique=False,
@@ -69,11 +69,13 @@ def downgrade() -> None:
         "last_error_code = COALESCE(last_error_code, 'send_outcome_unknown') "
         "WHERE status = 'sending'"
     )
-    op.drop_index("ix_notifications_email_dispatch", table_name="notifications")
-    op.drop_constraint("ck_notifications_attempt_count_nonnegative", "notifications", type_="check")
-    op.drop_constraint("ck_notifications_status_valid", "notifications", type_="check")
+    op.drop_index(op.f("ix_notifications_email_dispatch"), table_name="notifications")
+    op.drop_constraint(
+        op.f("ck_notifications_attempt_count_nonnegative"), "notifications", type_="check"
+    )
+    op.drop_constraint(op.f("ck_notifications_status_valid"), "notifications", type_="check")
     op.create_check_constraint(
-        "ck_notifications_status_valid",
+        op.f("ck_notifications_status_valid"),
         "notifications",
         "status IN ('pending', 'sent', 'failed', 'skipped')",
     )

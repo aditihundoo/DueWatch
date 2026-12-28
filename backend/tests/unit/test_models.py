@@ -190,3 +190,50 @@ def test_initial_migration_renders_offline_sql(monkeypatch: pytest.MonkeyPatch) 
     assert "attempt_started_at" in sql
     assert "next_attempt_at" in sql
     assert "ix_notifications_email_dispatch" in sql
+
+
+def test_email_migration_renders_exact_constraint_names_offline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://user:pass@localhost:5432/duewatch")
+    get_settings.cache_clear()
+
+    config = Config(str(BACKEND_ROOT / "alembic.ini"))
+    config.set_main_option("script_location", (BACKEND_ROOT / "alembic").as_posix())
+
+    upgrade_output = StringIO()
+    with redirect_stdout(upgrade_output):
+        command.upgrade(config, "0001_initial_schema:head", sql=True)
+    upgrade_sql = upgrade_output.getvalue()
+
+    downgrade_output = StringIO()
+    with redirect_stdout(downgrade_output):
+        command.downgrade(config, "head:0001_initial_schema", sql=True)
+    downgrade_sql = downgrade_output.getvalue()
+
+    for sql in (upgrade_sql, downgrade_sql):
+        assert "ck_notifications_ck_notifications" not in sql
+
+    assert "ALTER TABLE notifications DROP CONSTRAINT ck_notifications_status_valid;" in upgrade_sql
+    assert (
+        "ALTER TABLE notifications ADD CONSTRAINT ck_notifications_status_valid CHECK "
+        "(status IN ('pending', 'sending', 'sent', 'failed', 'skipped'));" in upgrade_sql
+    )
+    assert (
+        "ALTER TABLE notifications ADD CONSTRAINT "
+        "ck_notifications_attempt_count_nonnegative CHECK (attempt_count >= 0);" in upgrade_sql
+    )
+    assert "CREATE INDEX ix_notifications_email_dispatch " in upgrade_sql
+
+    assert "DROP INDEX ix_notifications_email_dispatch;" in downgrade_sql
+    assert (
+        "ALTER TABLE notifications DROP CONSTRAINT "
+        "ck_notifications_attempt_count_nonnegative;" in downgrade_sql
+    )
+    assert (
+        "ALTER TABLE notifications DROP CONSTRAINT ck_notifications_status_valid;" in downgrade_sql
+    )
+    assert (
+        "ALTER TABLE notifications ADD CONSTRAINT ck_notifications_status_valid CHECK "
+        "(status IN ('pending', 'sent', 'failed', 'skipped'));" in downgrade_sql
+    )
