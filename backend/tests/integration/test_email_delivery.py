@@ -318,16 +318,19 @@ def test_scan_with_email_switch_off_skips_email_even_without_saved_rule(
 ) -> None:
     with session_factory() as session:
         user, opportunity, deadline = _seed(session, email_reminders_enabled=False)
+        opportunity_id = opportunity.id
+        deadline_id = deadline.id
+        deadline_opportunity_id = deadline.opportunity_id
         rule = session.scalar(select(ReminderRule).where(ReminderRule.user_id == user.id))
         assert rule is None
         outcome = scan_deadlines_batch(session, now=NOW)
         session.commit()
-        rows = _notifications(session, deadline.id)
+        rows = _notifications(session, deadline_id)
 
     assert outcome.created == 3
     assert {row.channel for row in rows} == {"web_push"}
     assert all(row.status == "pending" for row in rows)
-    assert opportunity.id == deadline.opportunity_id
+    assert opportunity_id == deadline_opportunity_id
 
 
 def test_scan_with_email_disabled_leaves_pending_web_push_rows_untouched(
